@@ -66,7 +66,7 @@ pub fn BunkCard(
                     hours(over_now)
                 )
             });
-            let pct = |v: Option<f32>| v.map_or_else(|| "—".to_string(), |v| format!("{v:.1}%"));
+            let pct = logic::percent_text;
             let attend_all = pct(p.projected_if_attend_all);
             let use_all = pct(p.projected_if_use_all);
             rsx! {

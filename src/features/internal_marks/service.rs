@@ -242,7 +242,7 @@ mod tests {
             &rows,
         );
         assert_eq!(out.len(), 2);
-        assert_eq!(out[0].label, "Mid-term 2");
+        assert_eq!(out[0].label, "CIA 2");
         assert_eq!(out[0].course_code, "CSE101");
         assert_eq!(out[0].course_name, "Data Structures");
         assert_eq!(out[0].kind, MarksChangeKind::Added);

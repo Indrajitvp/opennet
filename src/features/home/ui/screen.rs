@@ -1,5 +1,5 @@
-//! Home screen: greeting, mess, attendance, CGPA and fee-due tiles and
-//! quick links. Cache-first: everything is read synchronously from
+//! Home screen: greeting, mess, attendance, today, CGPA and fee-due tiles
+//! and quick links. Cache-first: everything is read synchronously from
 //! sastrakit's local store; nothing here waits on the network.
 
 use dioxus::prelude::*;
@@ -12,6 +12,9 @@ use crate::features::auth::use_auth;
 use crate::features::home::logic;
 use crate::features::mess::service::MessService;
 use crate::features::mess::use_mess_provider;
+use crate::features::timetable::logic::{day_order_for, today_schedule, weekday_of};
+use crate::features::timetable::model::{DayOrder, SlotKind};
+use crate::features::timetable::service::{local_now, TimetableService};
 use crate::ui::layout::{Route, Screen, TopBar};
 use crate::ui::primitives::{
     Align, Axis, Button, ButtonVariant, Card, CardVariant, Grid, IconName, ProgressBar,
@@ -112,6 +115,7 @@ fn HomeContent(refreshing: bool, on_refresh: EventHandler<()>) -> Element {
                 MessCard {}
             }
             AttendanceCard {}
+            TodayTile {}
             StatRow {}
             SectionHeader { title: "Quick links", large: true }
             LinkGrid {
@@ -236,13 +240,80 @@ fn AttendanceCard() -> Element {
             Stack { gap: Space::Sm,
                 Stack { axis: Axis::Horizontal, align: Align::Between,
                     Text { variant: TextVariant::Heading, "Attendance" }
-                    Text { variant: TextVariant::Heading, tone, "{pct:.0}%" }
+                    Text { variant: TextVariant::Heading, tone, "{att_logic::percent_text(summary.percent)}" }
                 }
                 ProgressBar { value: pct, tone, label: "Overall attendance" }
                 Text { variant: TextVariant::Caption,
                     "{summary.present} present · {summary.absent} absent · {summary.total} total"
                 }
             }
+        }
+    }
+}
+
+/// Today tile: "5 classes", "Holiday", "Exam day", "Sunday". Underneath:
+/// the next class ("Next: Physics · 11:00 AM"), or the holiday/exam name.
+/// A swapped day adds "Mon's order". Read once per visit from the saved
+/// calendar and timetable; tap opens the Timetable.
+#[component]
+fn TodayTile() -> Element {
+    let kit = use_auth().kit();
+    let tile = use_hook(move || {
+        let kit = kit?;
+        let service = TimetableService::new(kit);
+        let today = local_now().date;
+        let edits = service.load_edits();
+        let calendar = service.calendar_days();
+        let order = day_order_for(today, &edits.day_orders, &calendar);
+        let classes = service.cached().map(|tt| {
+            let periods: Vec<logic::TodayClass> =
+                today_schedule(&service.bell(), &tt, &edits, &calendar, today)
+                    .slots
+                    .iter()
+                    .filter_map(|s| match &s.kind {
+                        SlotKind::Class(c) => {
+                            Some((s.period.start, s.period.end, c.course.name.clone()))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+            (periods.len(), logic::merge_blocks(&periods))
+        });
+        let next = classes
+            .as_ref()
+            .and_then(|(_, list)| logic::next_class_line(list, local_now().time));
+        let count = classes.as_ref().map(|(n, _)| *n);
+        Some(match (count, &order) {
+            // A teaching day before the timetable was ever loaded: don't say
+            // "No classes".
+            (None, DayOrder::Follows(_) | DayOrder::Unknown) => (
+                "Class day".to_string(),
+                Some("Open Timetable to see your classes".to_string()),
+            ),
+            (n, _) => {
+                let (value, day_hint) =
+                    logic::today_tile(&order, weekday_of(today), n.unwrap_or(0));
+                // "Follows Mon's order" -> "Mon's order · Next: ..." on a swapped day.
+                let hint = match (day_hint, next) {
+                    (Some(d), Some(n)) => {
+                        Some(format!("{} · {n}", d.trim_start_matches("Follows ")))
+                    }
+                    (d, n) => n.or(d),
+                };
+                (value, hint)
+            }
+        })
+    });
+    let Some((value, hint)) = tile else {
+        return rsx! {};
+    };
+    rsx! {
+        StatTile {
+            value,
+            label: "Today",
+            hint,
+            icon: IconName::Calendar,
+            onclick: move |_| { navigator().push(Route::Timetable {}); },
         }
     }
 }

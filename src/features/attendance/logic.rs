@@ -19,6 +19,20 @@ pub fn percent(present: u32, total: u32) -> Option<f32> {
     (total > 0).then(|| (f64::from(present) / f64::from(total) * 100.0) as f32)
 }
 
+/// "82.35%": the percentage to 2 decimals, cut off rather than rounded, so a
+/// value just under the target (74.996) never shows as reaching it ("75.00").
+/// "-" when there is nothing to show yet.
+pub fn percent_text(value: Option<f32>) -> String {
+    value.map_or_else(
+        || "-".to_string(),
+        |v| {
+            // The tiny nudge undoes f32 noise (82.35 stored as 82.349998).
+            let hundredths = (f64::from(v) * 100.0 + 1e-3).floor();
+            format!("{:.2}%", hundredths / 100.0)
+        },
+    )
+}
+
 /// Exact integer check `present * 100 >= target * total` (no float rounding at the boundary).
 pub fn meets_target(present: u32, total: u32, target: Target) -> bool {
     u64::from(present) * 100 >= u64::from(target.0) * u64::from(total)
@@ -398,6 +412,19 @@ fn course_display_name(course: &Course, records: &[AttendanceRecord]) -> String 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn percent_text_shows_two_decimals_cut_off() {
+        assert_eq!(percent_text(None), "-");
+        assert_eq!(percent_text(percent(33, 44)), "75.00%");
+        assert_eq!(percent_text(percent(28, 34)), "82.35%"); // 82.3529...
+        assert_eq!(percent_text(percent(2, 3)), "66.66%"); // not 66.67
+        assert_eq!(percent_text(percent(1647, 2000)), "82.35%"); // exact, despite f32
+        assert_eq!(percent_text(percent(2999, 4000)), "74.97%");
+        assert_eq!(percent_text(Some(74.996)), "74.99%"); // never "75.00"
+        assert_eq!(percent_text(percent(40, 40)), "100.00%");
+        assert_eq!(percent_text(percent(0, 12)), "0.00%");
+    }
 
     const T75: Target = Target(75);
 

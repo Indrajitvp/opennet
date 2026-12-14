@@ -60,7 +60,10 @@ pub fn SummaryCard(
             Stack { gap: Space::Lg,
                 Stack { axis: Axis::Horizontal, gap: Space::Md, align: Align::Between,
                     Stack { axis: Axis::Horizontal, gap: Space::Lg, align: Align::Center,
-                        ProgressRing { value: pct, size: 96, tone }
+                        ProgressRing { value: pct, size: 96, tone,
+                            // Two decimals need a smaller figure to fit inside the ring.
+                            span { style: "font-size:0.72em", "{logic::percent_text(summary.percent)}" }
+                        }
                         Stack { gap: Space::Xs, align: Align::Start,
                             Text { variant: TextVariant::Heading,
                                 "{summary.present} / {summary.total} hours"

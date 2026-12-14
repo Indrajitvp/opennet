@@ -27,15 +27,12 @@ pub fn CiaPlanner(course: CourseMarks, target: u8, on_target: EventHandler<u8>) 
 
     let (text, tone) = match result {
         NextCia::Achieved => ("Already reached".to_string(), Tone::Success),
-        NextCia::Need { paper } => (
-            format!("Score {paper} / 50 on the next mid-term"),
-            Tone::Info,
-        ),
+        NextCia::Need { paper } => (format!("Score {paper} / 50 on the next CIA"), Tone::Info),
         NextCia::Unreachable => (
             format!("Out of reach (best possible {ceiling})"),
             Tone::Danger,
         ),
-        NextCia::NoneLeft => ("All mid-terms written".to_string(), Tone::Neutral),
+        NextCia::NoneLeft => ("All CIAs written".to_string(), Tone::Neutral),
     };
 
     let mut what_if = state.what_if;

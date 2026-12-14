@@ -39,6 +39,18 @@ pub fn weekday_short(wd: Weekday) -> &'static str {
     }
 }
 
+/// "Mon, 4 Jan" for compact labels.
+pub fn short_date_label(date: LocalDate) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let month = MONTHS
+        .get(usize::from(date.month).wrapping_sub(1))
+        .copied()
+        .unwrap_or("?");
+    format!("{}, {} {month}", weekday_short(weekday_of(date)), date.day)
+}
+
 /// Weekday of a calendar date (pure arithmetic, no timezone).
 pub fn weekday_of(date: LocalDate) -> Weekday {
     // 1970-01-01 was a Thursday.
@@ -112,6 +124,12 @@ mod tests {
 
     fn d(year: i32, month: u8, day: u8) -> LocalDate {
         LocalDate { year, month, day }
+    }
+
+    #[test]
+    fn short_date_labels() {
+        assert_eq!(short_date_label(d(2027, 1, 4)), "Mon, 4 Jan");
+        assert_eq!(short_date_label(d(2026, 12, 14)), "Mon, 14 Dec");
     }
 
     #[test]

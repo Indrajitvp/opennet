@@ -6,6 +6,7 @@ pub mod absent_dates_sheet; // per-course absent dates grouped by day
 pub mod action_menu; // floating menu: Mark OD, Mark absent, Absent-only, Include overrides
 pub mod banners; // stale-data / error / "numbers include your ODs" notices
 pub mod bunk_card; // overall semester bunk plan
+pub mod course_budgets; // per-course semester bunk budgets
 pub mod course_list; // course-wise list
 pub mod course_row; // one course, expandable
 pub mod course_streak_detail; // streak detail sheet for one course

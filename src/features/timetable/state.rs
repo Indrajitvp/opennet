@@ -242,6 +242,13 @@ impl TimetableState {
         self.selected_day.set(default_tab(today));
     }
 
+    /// Shows the week containing `date` with its tab selected (Sunday opens
+    /// the next week's Monday, like `default_tab`).
+    pub fn go_to_date(mut self, date: LocalDate) {
+        self.week_start.set(teaching_week_start(date));
+        self.selected_day.set(default_tab(date));
+    }
+
     /// Sets/clears a weekly override for one slot; persists edits.
     pub fn set_slot_override(
         mut self,

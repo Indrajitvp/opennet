@@ -24,7 +24,7 @@ pub enum MarkValue {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Component {
     pub id: String,    // stable: "<CODE>::<raw label>", matches sastrakit change ids
-    pub label: String, // display label (normalised, e.g. "Mid-term 2")
+    pub label: String, // display label (normalised, e.g. "CIA 2")
     pub kind: ComponentKind,
     pub value: MarkValue,
     pub max: f32, // as recorded on the portal (mid-terms are already scaled)

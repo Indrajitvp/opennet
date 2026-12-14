@@ -3,7 +3,8 @@
 
 use sastrakit::{FeesView, MealView, SemesterResultView};
 
-use crate::features::timetable::model::{DayOrder, NoClassReason};
+use crate::features::timetable::logic::{format_clock, weekday_short};
+use crate::features::timetable::model::{ClockTime, DayOrder, NoClassReason, Weekday};
 
 /// First word of the portal name, title-cased ("PUNITH KUMAR" -> "Punith").
 pub fn first_name(full: &str) -> Option<String> {
@@ -72,6 +73,69 @@ pub fn day_type(order: &DayOrder, has_classes: bool) -> &'static str {
     }
 }
 
+/// Value and hint for the Today tile. `weekday` is today's real weekday,
+/// `classes` the number of classes today's schedule holds.
+/// "5 classes" / "Follows Mon's order" (a swapped day), "Holiday" / "Pongal",
+/// "Exam day" / "CIA II", "Sunday".
+pub fn today_tile(order: &DayOrder, weekday: Weekday, classes: usize) -> (String, Option<String>) {
+    let named = |n: &String| (!n.trim().is_empty()).then(|| n.trim().to_string());
+    match order {
+        DayOrder::NoClasses(NoClassReason::Sunday) => ("Sunday".into(), None),
+        DayOrder::NoClasses(NoClassReason::Holiday(n)) => ("Holiday".into(), named(n)),
+        DayOrder::NoClasses(NoClassReason::Exams(n)) => ("Exam day".into(), named(n)),
+        DayOrder::NoClasses(NoClassReason::Event(n)) => ("No classes".into(), named(n)),
+        DayOrder::Follows(_) | DayOrder::Unknown => {
+            let value = match classes {
+                0 => "No classes".to_string(),
+                1 => "1 class".to_string(),
+                n => format!("{n} classes"),
+            };
+            let hint = match order {
+                DayOrder::Follows(wd) if *wd != weekday => {
+                    Some(format!("Follows {}'s order", weekday_short(*wd)))
+                }
+                _ => None,
+            };
+            (value, hint)
+        }
+    }
+}
+
+/// One class of today: start, end, course name. A lab block spanning two
+/// periods is one class.
+pub type TodayClass = (ClockTime, ClockTime, String);
+
+/// Joins back-to-back periods of the same course (a 2-hour lab) into one class.
+pub fn merge_blocks(periods: &[TodayClass]) -> Vec<TodayClass> {
+    let mut out: Vec<TodayClass> = Vec::new();
+    for (start, end, name) in periods {
+        match out.last_mut() {
+            // Same course right after (breaks between periods are short).
+            Some(last) if last.2 == *name && start.0.saturating_sub(last.1 .0) <= 15 => {
+                last.1 = *end;
+            }
+            _ => out.push((*start, *end, name.clone())),
+        }
+    }
+    out
+}
+
+/// Second line of the Today tile on a class day: "Now: Physics · until
+/// 11:40 AM", "Next: Physics · 11:00 AM", or "Done for today". `None`
+/// when there are no classes.
+pub fn next_class_line(classes: &[TodayClass], now: ClockTime) -> Option<String> {
+    if classes.is_empty() {
+        return None;
+    }
+    if let Some((_, end, name)) = classes.iter().find(|(s, e, _)| *s <= now && now < *e) {
+        return Some(format!("Now: {name} · until {}", format_clock(*end)));
+    }
+    Some(match classes.iter().find(|(s, _, _)| now < *s) {
+        Some((start, _, name)) => format!("Next: {name} · {}", format_clock(*start)),
+        None => "Done for today".into(),
+    })
+}
+
 /// Why there are no classes, for the empty state message.
 pub fn no_class_message(order: &DayOrder) -> String {
     match order {
@@ -117,6 +181,80 @@ pub fn items_line(items: &[String]) -> String {
 mod tests {
     use super::*;
     use sastrakit::FeeDueView;
+
+    #[test]
+    fn next_class_line_says_now_next_or_done() {
+        let t = |h: u16, m: u16| ClockTime(h * 60 + m);
+        let periods = vec![
+            (t(8, 45), t(9, 35), "Maths".to_string()),
+            (t(10, 0), t(10, 50), "Physics Lab".to_string()),
+            (t(10, 50), t(11, 40), "Physics Lab".to_string()),
+            (t(13, 30), t(14, 20), "Chemistry".to_string()),
+        ];
+        let classes = merge_blocks(&periods);
+        assert_eq!(classes.len(), 3);
+        assert_eq!(
+            next_class_line(&classes, t(8, 0)).as_deref(),
+            Some("Next: Maths · 8:45 AM")
+        );
+        // Inside the lab block: until its last period ends.
+        assert_eq!(
+            next_class_line(&classes, t(10, 55)).as_deref(),
+            Some("Now: Physics Lab · until 11:40 AM")
+        );
+        // In a break: the next class.
+        assert_eq!(
+            next_class_line(&classes, t(12, 0)).as_deref(),
+            Some("Next: Chemistry · 1:30 PM")
+        );
+        assert_eq!(
+            next_class_line(&classes, t(14, 20)).as_deref(),
+            Some("Done for today")
+        );
+        assert_eq!(next_class_line(&[], t(9, 0)), None);
+    }
+
+    #[test]
+    fn today_tile_names_the_day() {
+        use NoClassReason::{Event, Exams, Holiday, Sunday};
+        let tile = |order, wd, n| today_tile(&order, wd, n);
+        assert_eq!(
+            tile(DayOrder::Follows(Weekday::Tue), Weekday::Tue, 5),
+            ("5 classes".into(), None)
+        );
+        assert_eq!(
+            tile(DayOrder::Follows(Weekday::Mon), Weekday::Sat, 1),
+            ("1 class".into(), Some("Follows Mon's order".into()))
+        );
+        assert_eq!(
+            tile(DayOrder::Follows(Weekday::Wed), Weekday::Wed, 0),
+            ("No classes".into(), None)
+        );
+        assert_eq!(
+            tile(
+                DayOrder::NoClasses(Holiday("Pongal".into())),
+                Weekday::Thu,
+                0
+            ),
+            ("Holiday".into(), Some("Pongal".into()))
+        );
+        assert_eq!(
+            tile(DayOrder::NoClasses(Exams("CIA II".into())), Weekday::Mon, 0),
+            ("Exam day".into(), Some("CIA II".into()))
+        );
+        assert_eq!(
+            tile(DayOrder::NoClasses(Event(" ".into())), Weekday::Fri, 0),
+            ("No classes".into(), None)
+        );
+        assert_eq!(
+            tile(DayOrder::NoClasses(Sunday), Weekday::Sun, 0),
+            ("Sunday".into(), None)
+        );
+        assert_eq!(
+            tile(DayOrder::Unknown, Weekday::Sat, 0),
+            ("No classes".into(), None)
+        );
+    }
 
     fn due(amount: i64, paid: Option<i64>) -> FeeDueView {
         FeeDueView {

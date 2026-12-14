@@ -39,12 +39,12 @@ pub fn WhatIfSection(
                     let base = inputs.clone();
                     rsx! {
                         Stack { key: "{i}", gap: Space::Xs,
-                            Text { variant: TextVariant::Caption, "What if mid-term {written + i + 1} is (out of 50)" }
+                            Text { variant: TextVariant::Caption, "What if CIA {written + i + 1} is (out of 50)" }
                             Stepper {
                                 value: i32::from(value),
                                 min: 0,
                                 max: 50,
-                                label: format!("Mid-term {} paper mark", written + i + 1),
+                                label: format!("CIA {} paper mark", written + i + 1),
                                 onchange: move |v: i32| {
                                     let mut next = base.clone();
                                     next.missing_papers.resize(missing, 0);

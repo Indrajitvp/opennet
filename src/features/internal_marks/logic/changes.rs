@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use crate::features::internal_marks::model::{MarksChange, MarksChangeKind};
 
-/// Toast text: one change -> "New marks: Mid-term 2 in Data Structures";
+/// Toast text: one change -> "New marks: CIA 2 in Data Structures";
 /// several in one course -> "New marks in Data Structures";
 /// several courses -> "New marks in 3 courses". When every change is a
 /// re-evaluation of an existing mark, "Marks updated" replaces "New marks".
@@ -49,12 +49,12 @@ mod tests {
     fn copy_variants() {
         assert_eq!(toast_message(&[]), None);
         assert_eq!(
-            toast_message(&[ch("DS", "Data Structures", "Mid-term 2")]).as_deref(),
-            Some("New marks: Mid-term 2 in Data Structures")
+            toast_message(&[ch("DS", "Data Structures", "CIA 2")]).as_deref(),
+            Some("New marks: CIA 2 in Data Structures")
         );
         assert_eq!(
             toast_message(&[
-                ch("DS", "Data Structures", "Mid-term 2"),
+                ch("DS", "Data Structures", "CIA 2"),
                 ch("DS", "Data Structures", "Assignment")
             ])
             .as_deref(),
@@ -68,11 +68,11 @@ mod tests {
 
     #[test]
     fn re_evaluation_says_updated() {
-        let mut c = ch("DS", "Data Structures", "Mid-term 2");
+        let mut c = ch("DS", "Data Structures", "CIA 2");
         c.kind = MarksChangeKind::Updated;
         assert_eq!(
             toast_message(&[c.clone()]).as_deref(),
-            Some("Marks updated: Mid-term 2 in Data Structures")
+            Some("Marks updated: CIA 2 in Data Structures")
         );
         // Mixed with a new mark: still "New marks".
         assert_eq!(

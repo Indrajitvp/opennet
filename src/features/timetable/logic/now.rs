@@ -5,7 +5,7 @@ use crate::features::timetable::model::{
     UpcomingClass, WeekSchedule, Weekday,
 };
 
-use super::dates::weekday_of;
+use super::dates::{add_days, teaching_week_start, weekday_of};
 
 fn course_name(slot: &ResolvedSlot) -> Option<&str> {
     match &slot.kind {
@@ -82,7 +82,34 @@ pub fn next_class(
     horizon_days: u16,
     week_for: &dyn Fn(LocalDate) -> WeekSchedule,
 ) -> Option<UpcomingClass> {
-    todo!()
+    // One week built per Monday, reused for its days.
+    let mut week: Option<(LocalDate, WeekSchedule)> = None;
+    for offset in 0..=i32::from(horizon_days) {
+        let date = add_days(now.date, offset);
+        if weekday_of(date) == Weekday::Sun {
+            continue; // no tab; teaching_week_start would jump ahead
+        }
+        let start = teaching_week_start(date);
+        if week.as_ref().map(|(s, _)| *s) != Some(start) {
+            week = Some((start, week_for(start)));
+        }
+        let Some(day) = week
+            .as_ref()
+            .and_then(|(_, w)| w.days.iter().find(|d| d.date == date))
+        else {
+            continue;
+        };
+        let found = day.slots.iter().find(|s| {
+            matches!(s.kind, SlotKind::Class(_)) && (date > now.date || s.period.start > now.time)
+        });
+        if let Some(slot) = found {
+            return Some(UpcomingClass {
+                date,
+                slot: slot.clone(),
+            });
+        }
+    }
+    None
 }
 
 /// The tab to open by default: today if Mon–Sat, else Monday.
@@ -151,6 +178,52 @@ mod tests {
                 .map(|(p, kind)| ResolvedSlot { period: *p, kind })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn next_class_looks_ahead_across_days_and_weeks() {
+        // Classes only on Thursday 2026-12-03 (`day()`); every other tab empty.
+        let week_for = |start: LocalDate| WeekSchedule {
+            owner: crate::features::timetable::model::Owner::Me,
+            days: (0..6)
+                .map(|i| {
+                    let date = add_days(start, i);
+                    if date == TODAY {
+                        day()
+                    } else {
+                        DaySchedule {
+                            weekday: weekday_of(date),
+                            date,
+                            order: DayOrder::NoClasses(NoClassReason::Holiday(String::new())),
+                            slots: Vec::new(),
+                        }
+                    }
+                })
+                .collect(),
+        };
+        let name =
+            |u: Option<UpcomingClass>| u.and_then(|u| course_name(&u.slot).map(String::from));
+        // Same day: the next one to start, not the running one.
+        assert_eq!(
+            name(next_class(at(9, 0), 14, &week_for)).as_deref(),
+            Some("OS")
+        );
+        assert_eq!(
+            name(next_class(at(12, 0), 14, &week_for)).as_deref(),
+            Some("Networks Lab")
+        );
+        // From the Monday before: found three days ahead.
+        let monday = LocalDateTime {
+            date: add_days(TODAY, -3),
+            time: clock(10, 0).unwrap(),
+        };
+        let found = next_class(monday, 14, &week_for);
+        assert_eq!(found.as_ref().map(|u| u.date), Some(TODAY));
+        assert_eq!(name(found).as_deref(), Some("DBMS"));
+        // After the last class, nothing within two weeks.
+        assert_eq!(next_class(at(17, 0), 14, &week_for), None);
+        // Horizon too short to reach Thursday.
+        assert_eq!(next_class(monday, 2, &week_for), None);
     }
 
     #[test]

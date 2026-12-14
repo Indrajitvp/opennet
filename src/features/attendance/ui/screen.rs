@@ -2,20 +2,24 @@
 
 use dioxus::prelude::*;
 
-use super::absent_dates_sheet::AbsentDatesSheet;
+use super::absence_reason_sheet::{AbsenceReasonSheet, ReasonSave};
+use super::absent_dates_sheet::{hour_line, AbsentDatesSheet};
 use super::action_menu::ActionMenu;
 use super::banners::AttendanceBanners;
 use super::bunk_card::BunkCard;
+use super::course_budgets::CourseBudgets;
 use super::course_list::CourseList;
 use super::course_streak_detail::CourseStreakDetail;
 use super::daily_hours_sheet::DailyHoursSheet;
+use super::day_card::day_label;
 use super::day_list::DayList;
+use super::lab_day_picker::LabDayPicker;
 use super::recalibrate_sheet::RecalibrateSheet;
 use super::summary_card::SummaryCard;
 use super::view_mode_toggle::ViewModeToggle;
 use crate::features::attendance::bunk_planner::logic as bunk_logic;
 use crate::features::attendance::bunk_planner::model::{
-    DailyHours, PlannerInputs, WorkingDayCorrection,
+    CourseInputs, CoursePlanGap, DailyHours, PlannerInputs, WorkingDayCorrection,
 };
 use crate::features::attendance::bunk_planner::service as bunk_service;
 use crate::features::attendance::logic;
@@ -23,7 +27,7 @@ use crate::features::attendance::model::{
     AttendanceRecord, DayRecord, EditMode, HourCell, HourOverride, LocalDate, Target, ViewMode,
 };
 use crate::features::attendance::overrides::logic as marks;
-use crate::features::attendance::overrides::model::{OverrideStore, ToggleOutcome};
+use crate::features::attendance::overrides::model::{HourKey, OverrideStore, ToggleOutcome};
 use crate::features::attendance::overrides::service as marks_service;
 use crate::features::attendance::semester_progress::model::SemesterProgress;
 use crate::features::attendance::semester_progress::service as semester_service;
@@ -65,6 +69,7 @@ pub fn AttendanceScreen() -> Element {
     let mut semester = use_signal(|| None::<SemesterProgress>);
     // Bunk planner: calendar + timetable inputs, user hours and corrections.
     let mut planner = use_signal(|| None::<PlannerInputs>);
+    let mut course_inputs = use_signal(|| None::<CourseInputs>);
     let mut custom_hours = use_signal(bunk_service::load_daily_hours);
     let mut correction = use_signal(WorkingDayCorrection::default);
     let mut sheet = use_signal(|| None::<PlannerSheet>);
@@ -79,10 +84,15 @@ pub fn AttendanceScreen() -> Element {
     let mut streak_for = use_signal(|| None::<String>);
     // Absent-dates sheet: course code it is open for.
     let mut absent_for = use_signal(|| None::<String>);
-    let mut set_planner = move |inputs: Option<PlannerInputs>| {
+    // Absence-reason sheet: the tapped absent hour (from the Absent-dates sheet).
+    let mut reason_hour = use_signal(|| None::<(LocalDate, HourCell)>);
+    // Lab-day picker: course code of the tapped bunk-planner row.
+    let mut lab_for = use_signal(|| None::<String>);
+    let mut set_planner = move |kit: &sastrakit::Sastrakit, inputs: Option<PlannerInputs>| {
         if let Some(i) = &inputs {
             correction.set(bunk_service::load_corrections(&i.bounds));
         }
+        course_inputs.set(inputs.and_then(|_| bunk_service::course_inputs(kit)));
         planner.set(inputs);
     };
 
@@ -96,7 +106,7 @@ pub fn AttendanceScreen() -> Element {
         let saved = semester_service::cached(&kit);
         if let Some(cal) = &saved {
             semester.set(semester_service::progress_from(cal, &kit, today));
-            set_planner(bunk_service::inputs_from(cal, &kit, today));
+            set_planner(&kit, bunk_service::inputs_from(cal, &kit, today));
         }
         spawn(async move {
             let latest = match semester_service::refresh(&kit, saved.as_ref()).await {
@@ -115,7 +125,7 @@ pub fn AttendanceScreen() -> Element {
                 semester_service::ensure_timetable(&kit).await;
             }
             semester.set(semester_service::progress_from(&cal, &kit, today));
-            set_planner(bunk_service::inputs_from(&cal, &kit, today));
+            set_planner(&kit, bunk_service::inputs_from(&cal, &kit, today));
         });
     });
 
@@ -243,6 +253,27 @@ pub fn AttendanceScreen() -> Element {
     let has_rows = !views.is_empty();
     let inputs = planner();
     let hours_now = inputs.map(|i| custom_hours().unwrap_or(i.timetable_hours));
+    // Per-course budgets over the whole semester (corrections included),
+    // using the hours shown on screen (OD preview applied) as "missed".
+    let course_plans = match (inputs, course_inputs.read().as_ref()) {
+        (Some(i), Some(ci)) if show_bunk() => {
+            let records: Vec<AttendanceRecord> = views
+                .iter()
+                .map(|v| AttendanceRecord {
+                    absent_hours: v.absent,
+                    ..v.record.clone()
+                })
+                .collect();
+            bunk_logic::course_plans(
+                &records,
+                &ci.entries,
+                &ci.labs_needing_day,
+                &bunk_logic::effective_days(&i.working, &correction()),
+                target,
+            )
+        }
+        _ => Vec::new(),
+    };
     let plan = inputs.zip(hours_now).and_then(|(i, h)| {
         bunk_logic::plan_for(
             &i,
@@ -327,6 +358,11 @@ pub fn AttendanceScreen() -> Element {
                         on_adjust: move |()| sheet.set(Some(PlannerSheet::Hours)),
                         on_recalibrate: move |()| sheet.set(Some(PlannerSheet::Recalibrate)),
                     }
+                    CourseBudgets {
+                        plans: course_plans.clone(),
+                        courses: views.clone(),
+                        on_pick_lab: move |code: String| lab_for.set(Some(code)),
+                    }
                 }
                 ViewModeToggle {
                     mode: mode(),
@@ -403,11 +439,91 @@ pub fn AttendanceScreen() -> Element {
             if let Some(course) = absent_for()
                 .and_then(|code| views.iter().find(|v| v.record.course_code == code).cloned())
             {
-                AbsentDatesSheet {
-                    course_code: course.record.course_code.clone(),
-                    course_name: course.record.course_title.clone().unwrap_or_else(|| course.record.course_code.clone()),
-                    days: shown_days(),
-                    on_close: move |()| absent_for.set(None),
+                if let Some((date, cell)) = reason_hour() {
+                    {
+                        let key = HourKey { date, period: cell.period };
+                        let name = course.record.course_title.clone().unwrap_or_else(|| course.record.course_code.clone());
+                        let store = overrides.read();
+                        rsx! {
+                            AbsenceReasonSheet {
+                                key: "{date:?}-{cell.period.0}",
+                                hour: key,
+                                heading: format!("{} · {} · {name}", day_label(date), hour_line(&cell)),
+                                current: marks::reason_for(&store, key).cloned(),
+                                tags: store.reason_tags.clone(),
+                                on_save: move |(key, reason, tags): ReasonSave| {
+                                    let Some(kit) = auth.kit() else {
+                                        return;
+                                    };
+                                    let before = overrides.peek().clone();
+                                    let mut next = before.clone();
+                                    marks::set_reason(&mut next, key, reason);
+                                    next.reason_tags = tags;
+                                    if next == before {
+                                        return;
+                                    }
+                                    overrides.set(next.clone());
+                                    if let Err(e) = marks_service::save(&kit, &next) {
+                                        log::warn!("attendance: could not save reason: {e}");
+                                        overrides.set(before);
+                                        toast.show("Couldn't save your reason. Try again.", Tone::Danger);
+                                    }
+                                },
+                                on_close: move |()| reason_hour.set(None),
+                            }
+                        }
+                    }
+                } else {
+                    AbsentDatesSheet {
+                        course_code: course.record.course_code.clone(),
+                        course_name: course.record.course_title.clone().unwrap_or_else(|| course.record.course_code.clone()),
+                        days: shown_days(),
+                        reasons: overrides.read().reasons.clone(),
+                        on_reason: move |hour| reason_hour.set(Some(hour)),
+                        on_close: move |()| absent_for.set(None),
+                    }
+                }
+            }
+            if let Some((code, name, raw_code, options)) = lab_for().and_then(|code| {
+                // The pick is saved under the timetable's own code for the lab.
+                let key = logic::normalize_course_code(&code);
+                let plan = course_plans.iter().find(|p| p.course_code == code)?;
+                let Some(CoursePlanGap::NeedsLabDay { options }) = &plan.gap else {
+                    return None;
+                };
+                let raw = course_inputs
+                    .read()
+                    .as_ref()?
+                    .labs_needing_day
+                    .iter()
+                    .find(|(lab, _)| logic::normalize_course_code(lab) == key)
+                    .map(|(lab, _)| lab.clone())?;
+                let name = views
+                    .iter()
+                    .find(|v| v.record.course_code == code)
+                    .and_then(|v| v.record.course_title.clone())
+                    .unwrap_or_else(|| code.clone());
+                Some((code, name, raw, options.clone()))
+            }) {
+                LabDayPicker {
+                    key: "{code}",
+                    course_code: code,
+                    course_name: name,
+                    options,
+                    selected: None,
+                    on_save: move |day| {
+                        let Some(kit) = auth.kit() else {
+                            return;
+                        };
+                        match bunk_service::save_lab_day(&kit, &raw_code, day) {
+                            Ok(()) => course_inputs.set(bunk_service::course_inputs(&kit)),
+                            Err(e) => {
+                                log::warn!("attendance: could not save lab day: {e}");
+                                toast.show("Couldn't save your lab day. Try again.", Tone::Danger);
+                            }
+                        }
+                    },
+                    on_close: move |()| lab_for.set(None),
                 }
             }
             if let (Some(i), Some(h)) = (inputs, hours_now) {

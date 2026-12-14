@@ -9,15 +9,19 @@ use dioxus::prelude::*;
 
 use super::batch_sheet::BatchSheet;
 use super::day_tabs::DayTabs;
-use super::day_view::DayView;
+use super::day_view::{DayView, FriendWeek};
+use super::goto_sheet::GoToSheet;
 use super::header::TimetableHeader;
 use super::now_banner::NowBanner;
 use super::states::{StaleBanner, TimetableEmpty, TimetableFailed, TimetableLoading};
 use crate::features::auth::use_auth;
 use crate::features::timetable::logic::{
-    add_days, default_tab, split_choices, weekday_of, with_pick, SplitChoice,
+    add_days, build_week, format_clock, next_class, short_date_label, split_choices,
+    teaching_week_start, weekday_of, with_pick, SplitChoice,
 };
-use crate::features::timetable::model::{DaySchedule, LocalDate, ViewMode, Weekday};
+use crate::features::timetable::model::{
+    DaySchedule, LocalDate, SlotKind, UpcomingClass, ViewMode, Weekday,
+};
 use crate::features::timetable::service::{TimetableError, TimetableService};
 use crate::features::timetable::state::{
     use_lab_choices, use_now_status, use_timetable_provider, use_timetable_state,
@@ -87,16 +91,13 @@ fn TimetableRoot(kit: KitProp, start: ViewMode) -> Element {
         }
     );
     let mut batch_open = use_context_provider(|| BatchOpen(Signal::new(false))).0;
+    let mut goto_open = use_signal(|| false);
     let actions = rsx! {
         Button {
             icon: IconName::Calendar,
-            aria_label: "Go to today",
+            aria_label: "Go to",
             variant: ButtonVariant::Ghost,
-            onclick: move |_| {
-                state.set_view(ViewMode::Day);
-                let today = state.now.peek().date;
-                state.select_day(default_tab(today));
-            },
+            onclick: move |_| goto_open.set(true),
         }
         Button {
             icon: IconName::Settings,
@@ -118,6 +119,35 @@ fn TimetableRoot(kit: KitProp, start: ViewMode) -> Element {
                 }
             },
             TimetableBody {}
+            if goto_open() {
+                {
+                    let now = *state.now.read();
+                    let next = upcoming(state);
+                    let next_date = next.as_ref().map(|u| u.date);
+                    rsx! {
+                        GoToSheet {
+                            today: short_date_label(now.date),
+                            next: next.as_ref().map(upcoming_label),
+                            week: week_label(*state.week_start.read(), now.date),
+                            on_today: move |()| {
+                                state.set_view(ViewMode::Day);
+                                state.jump_to_today();
+                            },
+                            on_next: move |()| {
+                                if let Some(date) = next_date {
+                                    state.set_view(ViewMode::Day);
+                                    state.go_to_date(date);
+                                }
+                            },
+                            on_week: move |delta: i32| {
+                                state.set_view(ViewMode::Day);
+                                state.shift_week(delta);
+                            },
+                            on_close: move |()| goto_open.set(false),
+                        }
+                    }
+                }
+            }
             if batch_open() {
                 BatchSheet {
                     groups,
@@ -130,6 +160,48 @@ fn TimetableRoot(kit: KitProp, start: ViewMode) -> Element {
             }
         }
     }
+}
+
+/// How far ahead "Next class" looks (covers a semester break).
+const NEXT_CLASS_HORIZON_DAYS: u16 = 120;
+
+/// The next class after now in your own timetable, if any within the horizon.
+fn upcoming(state: crate::features::timetable::state::TimetableState) -> Option<UpcomingClass> {
+    let load = state.load.read();
+    let LoadState::Ready { data, .. } = &*load else {
+        return None;
+    };
+    let bell = state.bell.read();
+    let edits = state.edits.read();
+    let calendar = state.calendar.read();
+    let week_for = |start: LocalDate| build_week(&bell, data, &edits, &calendar, start);
+    next_class(*state.now.read(), NEXT_CLASS_HORIZON_DAYS, &week_for)
+}
+
+/// ("Data Structures", "Mon, 4 Jan · 8:45 AM").
+fn upcoming_label(u: &UpcomingClass) -> (String, String) {
+    let name = match &u.slot.kind {
+        SlotKind::Class(c) => c.course.name.clone(),
+        _ => String::new(),
+    };
+    let when = format!(
+        "{} · {}",
+        short_date_label(u.date),
+        format_clock(u.slot.period.start)
+    );
+    (name, when)
+}
+
+/// "This week", or "Week of 4 Jan" for the week starting `week_start`.
+fn week_label(week_start: LocalDate, today: LocalDate) -> String {
+    if week_start == teaching_week_start(today) {
+        return "This week".into();
+    }
+    let label = short_date_label(week_start);
+    let day_month = label
+        .split_once(", ")
+        .map_or(label.as_str(), |(_, rest)| rest);
+    format!("Week of {day_month}")
 }
 
 /// Opens the lab-batch sheet from anywhere on the screen.
@@ -194,6 +266,27 @@ fn DayContent() -> Element {
     let state = use_timetable_state();
     let week = use_week_schedule(state);
     let status = use_now_status(state);
+    // Friends' weeks for "free too" on free rows: saved timetables only,
+    // rebuilt when the shown week changes (not on every tab switch).
+    let friends = use_memo(move || -> Vec<FriendWeek> {
+        let bell = state.bell.read();
+        let calendar = state.calendar.read();
+        let week_start = *state.week_start.read();
+        let none = crate::features::timetable::model::UserEdits::default();
+        crate::features::friends::store::load()
+            .iter()
+            .map(|f| {
+                let tt = crate::features::friends::logic::to_timetable(f);
+                let mut week = crate::features::timetable::logic::build_week(
+                    &bell, &tt, &none, &calendar, week_start,
+                );
+                week.owner = crate::features::timetable::model::Owner::Friend {
+                    reg_no: f.reg_no.clone(),
+                };
+                (f.nickname.clone(), week)
+            })
+            .collect()
+    });
     let now = *state.now.read();
     let selected = *state.selected_day.read();
     let day: Option<DaySchedule> = week
@@ -208,6 +301,21 @@ fn DayContent() -> Element {
     rsx! {
         if let Some(status) = status.read().clone() {
             NowBanner { status, upcoming: None }
+        }
+        // Viewing another week: say which, with a way back.
+        if *state.week_start.read() != teaching_week_start(now.date) {
+            Card { variant: CardVariant::Tinted,
+                Stack { axis: crate::ui::Axis::Horizontal, gap: Space::Md, align: crate::ui::Align::Center,
+                    div { style: "flex:1",
+                        Text { variant: TextVariant::Body, "{week_label(*state.week_start.read(), now.date)}" }
+                    }
+                    Button {
+                        label: "This week",
+                        variant: ButtonVariant::Secondary,
+                        onclick: move |_| state.jump_to_today(),
+                    }
+                }
+            }
         }
         DayTabs {
             selected,
@@ -225,7 +333,7 @@ fn DayContent() -> Element {
             }
         }
         if let Some(day) = day {
-            DayView { day, now }
+            DayView { day, now, friends: friends() }
         }
         // The "Pick your lab days" card returns with the lab-days sheet; a
         // button with nowhere to go would just stay on screen.

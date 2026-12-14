@@ -121,11 +121,11 @@ fn ordinal(lower: &str) -> Option<u8> {
     })
 }
 
-/// Short display label for a component ("Mid-term 1", "Assignment").
+/// Short display label for a component ("CIA 1", "Assignment").
 pub fn display_label(kind: ComponentKind, raw: &str) -> String {
     let raw = raw.trim();
     match kind {
-        ComponentKind::MidTerm { n: Some(n) } => format!("Mid-term {n}"),
+        ComponentKind::MidTerm { n: Some(n) } => format!("CIA {n}"),
         ComponentKind::Assignment if raw.is_empty() => "Assignment".into(),
         ComponentKind::Practical if raw.is_empty() => "Practical".into(),
         _ if raw.is_empty() => "Component".into(),
@@ -380,7 +380,7 @@ mod tests {
     fn labels() {
         assert_eq!(
             display_label(ComponentKind::MidTerm { n: Some(2) }, "CIA-II"),
-            "Mid-term 2"
+            "CIA 2"
         );
         assert_eq!(
             display_label(ComponentKind::Assignment, "Assignment"),

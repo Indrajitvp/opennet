@@ -5,8 +5,11 @@ use dioxus::prelude::*;
 use super::course_row::hours;
 use super::day_card::day_label;
 use crate::features::attendance::logic::course_absences;
-use crate::features::attendance::model::{DayRecord, HourCell, HourOverride, HourStatus};
-use crate::features::attendance::overrides::logic::absence_counts;
+use crate::features::attendance::model::{
+    DayRecord, HourCell, HourOverride, HourStatus, LocalDate,
+};
+use crate::features::attendance::overrides::logic::{absence_counts, reason_text};
+use crate::features::attendance::overrides::model::{AbsenceReason, HourKey};
 use crate::ui::patterns::{StatGrid, StatItem};
 use crate::ui::primitives::{Card, IconName, ListRow, Sheet, Stack, Text, TextVariant};
 use crate::ui::theme::{Space, Tone};
@@ -30,12 +33,15 @@ pub fn hour_line(cell: &HourCell) -> String {
 
 /// Sheet listing one course's missed hours (and OD-covered ones), newest day
 /// first, with header counts (absent hours, days, OD hours). `days` is the
-/// hour-wise grid with the student's marks applied.
+/// hour-wise grid with the student's marks applied. Absent rows show the
+/// saved reason and, with `on_reason`, can be tapped to set one.
 #[component]
 pub fn AbsentDatesSheet(
     course_code: String,
     course_name: String,
     days: Vec<DayRecord>,
+    #[props(default)] reasons: Vec<(HourKey, AbsenceReason)>,
+    on_reason: Option<EventHandler<(LocalDate, HourCell)>>,
     on_close: EventHandler<()>,
 ) -> Element {
     let missed = course_absences(&days, &course_code);
@@ -70,11 +76,13 @@ pub fn AbsentDatesSheet(
             tone: Tone::Neutral,
         },
     ];
-    let rows: Vec<(String, HourCell)> = missed
+    let rows: Vec<(LocalDate, String, HourCell)> = missed
         .iter()
         .flat_map(|d| {
             let label = day_label(d.date);
-            d.hours.iter().map(move |h| (label.clone(), h.clone()))
+            d.hours
+                .iter()
+                .map(move |h| (d.date, label.clone(), h.clone()))
         })
         .collect();
     rsx! {
@@ -85,24 +93,41 @@ pub fn AbsentDatesSheet(
                     Text { variant: TextVariant::Caption, "No absences for this course. Keep it up!" }
                 } else {
                     Card { padded: false,
-                        for (i , (date , cell)) in rows.into_iter().enumerate() {
+                        for (i , (date , label , cell)) in rows.into_iter().enumerate() {
                             {
                                 let (status, tone) = absence_status(&cell);
+                                let key = HourKey { date, period: cell.period };
+                                let reason = reasons
+                                    .iter()
+                                    .find(|(k, _)| *k == key)
+                                    .map(|(_, r)| reason_text(r).to_string());
+                                let subtitle = match reason {
+                                    Some(r) => format!("{} · {r}", hour_line(&cell)),
+                                    None => hour_line(&cell),
+                                };
+                                // Reasons are for hours actually missed, not OD ones.
+                                let tap = on_reason
+                                    .filter(|_| cell.effective == HourStatus::Absent)
+                                    .map(|h| {
+                                        let cell = cell.clone();
+                                        EventHandler::new(move |_| h.call((date, cell.clone())))
+                                    });
                                 rsx! {
                                     ListRow {
                                         key: "{i}",
-                                        title: date,
-                                        subtitle: hour_line(&cell),
+                                        title: label,
+                                        subtitle,
                                         initial: cell.period.0.to_string(),
                                         value: status.to_string(),
                                         status_tone: tone,
+                                        onclick: tap,
                                     }
                                 }
                             }
                         }
                     }
                     Text { variant: TextVariant::Caption,
-                        "Includes your own marks: an OD hour is listed but not counted as absent."
+                        "Includes your own marks: an OD hour is listed but not counted as absent. Tap an absent hour to note why."
                     }
                 }
             }

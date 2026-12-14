@@ -85,6 +85,14 @@ pub struct CourseBunkPlan {
     pub gap: Option<CoursePlanGap>, // Some -> render a set-up row instead of numbers
 }
 
+/// What the per-course plans need from the timetable: its entries with lab
+/// day picks applied, and the labs still waiting for a pick.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CourseInputs {
+    pub entries: Vec<RawEntry>,
+    pub labs_needing_day: Vec<(String, Vec<Weekday>)>,
+}
+
 /// Everything the overall plan needs from the calendar and timetable, computed
 /// once per visit; daily hours and corrections are applied on top (live).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

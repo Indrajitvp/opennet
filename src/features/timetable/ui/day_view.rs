@@ -2,9 +2,14 @@
 
 use dioxus::prelude::*;
 
+use super::free_card::FreeCard;
 use super::states::NoClassesDay;
-use crate::features::timetable::logic::{day_rows, format_range, DayRow, RowKind};
-use crate::features::timetable::model::{DaySchedule, LocalDateTime};
+use crate::features::timetable::logic::{
+    day_rows, format_range, free_together_at, DayRow, RowKind,
+};
+use crate::features::timetable::model::{
+    DaySchedule, FreeBlock, LocalDateTime, PeriodNo, WeekSchedule,
+};
 use crate::ui::{Card, ListRow, Tone};
 
 /// Title, subtitle and trailing label of a row.
@@ -34,12 +39,34 @@ fn row_text(row: &DayRow, is_now: bool) -> (String, String, Option<String>) {
     }
 }
 
+/// A friend's nickname with their week (built for the same week as `day`).
+pub type FriendWeek = (String, WeekSchedule);
+
+/// Nicknames of friends free in every period from `from` to `to` on `day`'s tab.
+fn free_friends(
+    day: &DaySchedule,
+    from: PeriodNo,
+    to: PeriodNo,
+    friends: &[FriendWeek],
+) -> Vec<String> {
+    friends
+        .iter()
+        .filter(|(_, week)| {
+            let one = std::slice::from_ref(week);
+            (from.0..=to.0).all(|p| !free_together_at(day.weekday, PeriodNo(p), one).is_empty())
+        })
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
 /// The rows of `day` as list rows. `classes_only` hides free and lunch rows.
+/// With `friends`, free rows say who is free too.
 #[component]
 pub fn DayList(
     day: DaySchedule,
     now: LocalDateTime,
     #[props(default)] classes_only: bool,
+    #[props(default)] friends: Vec<FriendWeek>,
 ) -> Element {
     let rows: Vec<DayRow> = day_rows(&day)
         .into_iter()
@@ -49,6 +76,20 @@ pub fn DayList(
         for row in rows {
             {
                 let is_now = now.date == day.date && row.contains(now.time);
+                if !row.is_class() {
+                    let block = FreeBlock {
+                        weekday: day.weekday,
+                        from: row.from,
+                        to: row.to,
+                        start: row.start,
+                        end: row.end,
+                        includes_lunch: row.kind == RowKind::Lunch,
+                    };
+                    let free_with = free_friends(&day, row.from, row.to, &friends);
+                    return rsx! {
+                        FreeCard { key: "{row.from.0}", block, is_now, free_with }
+                    };
+                }
                 let (title, subtitle, value) = row_text(&row, is_now);
                 let initial = title.chars().next().map(|c| c.to_uppercase().to_string());
                 rsx! {
@@ -66,9 +107,14 @@ pub fn DayList(
     }
 }
 
-/// Day card. An empty day explains why (`NoClassesDay`).
+/// Day card. An empty day explains why (`NoClassesDay`). `friends` adds
+/// "free too" names to free rows.
 #[component]
-pub fn DayView(day: DaySchedule, now: LocalDateTime) -> Element {
+pub fn DayView(
+    day: DaySchedule,
+    now: LocalDateTime,
+    #[props(default)] friends: Vec<FriendWeek>,
+) -> Element {
     if day.slots.is_empty() {
         return rsx! {
             NoClassesDay { order: day.order.clone() }
@@ -76,7 +122,7 @@ pub fn DayView(day: DaySchedule, now: LocalDateTime) -> Element {
     }
     rsx! {
         Card { padded: false,
-            DayList { day, now }
+            DayList { day, now, friends }
         }
     }
 }

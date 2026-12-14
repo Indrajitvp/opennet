@@ -63,9 +63,7 @@ pub fn CourseRow(
         .clone()
         .unwrap_or_else(|| course.record.course_code.clone());
     let pct = course.percent.unwrap_or(0.0);
-    let pct_label = course
-        .percent
-        .map_or_else(|| "-".to_string(), |p| format!("{}%", p.round()));
+    let pct_label = logic::percent_text(course.percent);
     let detail = advice(course.present, course.total, target);
     let badge = streak.as_ref().and_then(streak_badge);
     rsx! {

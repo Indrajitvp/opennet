@@ -22,8 +22,8 @@ pub use clock::{
     next_period_after, period_at, period_slot,
 };
 pub use dates::{
-    add_days, day_order_for, parse_weekday_label, teaching_week_start, weekday_of, weekday_short,
-    SATURDAY_HOLIDAY,
+    add_days, day_order_for, parse_weekday_label, short_date_label, teaching_week_start,
+    weekday_of, weekday_short, SATURDAY_HOLIDAY,
 };
 pub use free::{common_free_blocks, free_blocks, free_together_at};
 pub use now::{default_tab, is_now, next_class, now_status};

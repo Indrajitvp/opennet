@@ -1,12 +1,68 @@
 //! Pure override rules.
 
 use super::model::{
-    HourKey, ManualAbsent, OdMark, OriginalStatus, OverrideStore, RejectReason, ToggleOutcome,
+    AbsenceReason, HourKey, ManualAbsent, OdMark, OriginalStatus, OverrideStore, RejectReason,
+    ToggleOutcome,
 };
 use crate::features::attendance::logic::effective_status;
 use crate::features::attendance::model::{
     DayRecord, EditMode, HourCell, HourOverride, HourStatus, LocalDate,
 };
+
+/// Longest custom reason kept, in characters.
+pub const REASON_MAX_LEN: usize = 120;
+/// Longest tag name, in characters.
+pub const TAG_MAX_LEN: usize = 24;
+/// Most tags a student can keep.
+pub const MAX_TAGS: usize = 12;
+
+/// The reason saved for one hour, if any.
+pub fn reason_for(store: &OverrideStore, key: HourKey) -> Option<&AbsenceReason> {
+    store
+        .reasons
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, r)| r)
+}
+
+/// Words shown for a reason ("Sick", or the student's own text).
+pub fn reason_text(reason: &AbsenceReason) -> &str {
+    match reason {
+        AbsenceReason::Tag(t) | AbsenceReason::Custom(t) => t,
+    }
+}
+
+/// Sets (or with `None`, clears) the reason for one hour. Text is trimmed and
+/// cut to its limit; a blank reason clears.
+pub fn set_reason(store: &mut OverrideStore, key: HourKey, reason: Option<AbsenceReason>) {
+    store.reasons.retain(|(k, _)| *k != key);
+    let tidy = |t: &str, max: usize| t.trim().chars().take(max).collect::<String>();
+    let reason = match reason {
+        Some(AbsenceReason::Tag(t)) => Some(AbsenceReason::Tag(tidy(&t, TAG_MAX_LEN))),
+        Some(AbsenceReason::Custom(t)) => Some(AbsenceReason::Custom(tidy(&t, REASON_MAX_LEN))),
+        None => None,
+    };
+    if let Some(r) = reason.filter(|r| !reason_text(r).is_empty()) {
+        store.reasons.push((key, r));
+    }
+}
+
+/// Tag list with `tag` added (trimmed, cut to its limit). Unchanged when it
+/// is blank, already there (any case) or the list is full.
+pub fn with_tag(tags: &[String], tag: &str) -> Vec<String> {
+    let tag: String = tag.trim().chars().take(TAG_MAX_LEN).collect();
+    let mut out = tags.to_vec();
+    let known = tags.iter().any(|t| t.eq_ignore_ascii_case(&tag));
+    if !tag.is_empty() && !known && tags.len() < MAX_TAGS {
+        out.push(tag);
+    }
+    out
+}
+
+/// Tag list without `tag`. Reasons already saved with it keep their text.
+pub fn without_tag(tags: &[String], tag: &str) -> Vec<String> {
+    tags.iter().filter(|t| *t != tag).cloned().collect()
+}
 
 /// OD may be placed on Absent or NotScheduled hours, not Present, not future.
 pub fn can_mark_od(raw: HourStatus, date: LocalDate, today: LocalDate) -> bool {
@@ -403,6 +459,66 @@ mod tests {
         let od: Vec<_> = store.od.iter().map(|m| m.key).collect();
         assert_eq!(od, vec![key(5, 3)]);
         assert!(store.reasons.is_empty());
+    }
+
+    #[test]
+    fn reasons_are_set_replaced_and_cleared() {
+        let mut store = OverrideStore::default();
+        set_reason(
+            &mut store,
+            key(5, 1),
+            Some(AbsenceReason::Tag("Sick".into())),
+        );
+        set_reason(
+            &mut store,
+            key(5, 2),
+            Some(AbsenceReason::Custom("  Bus late ".into())),
+        );
+        assert_eq!(
+            reason_for(&store, key(5, 2)),
+            Some(&AbsenceReason::Custom("Bus late".into()))
+        );
+        // One reason per hour: a new one replaces the old.
+        set_reason(
+            &mut store,
+            key(5, 1),
+            Some(AbsenceReason::Tag("Club".into())),
+        );
+        assert_eq!(store.reasons.len(), 2);
+        assert_eq!(reason_for(&store, key(5, 1)).map(reason_text), Some("Club"));
+        // Blank text and None both clear.
+        set_reason(
+            &mut store,
+            key(5, 2),
+            Some(AbsenceReason::Custom("   ".into())),
+        );
+        set_reason(&mut store, key(5, 1), None);
+        assert!(store.reasons.is_empty());
+        // Long text is cut to the limit.
+        set_reason(
+            &mut store,
+            key(5, 3),
+            Some(AbsenceReason::Custom("x".repeat(500))),
+        );
+        assert_eq!(
+            reason_for(&store, key(5, 3)).map(|r| reason_text(r).chars().count()),
+            Some(REASON_MAX_LEN)
+        );
+    }
+
+    #[test]
+    fn tags_are_added_once_and_removed() {
+        let tags = vec!["Sick".to_string(), "Club".to_string()];
+        assert_eq!(
+            with_tag(&tags, " Placement "),
+            ["Sick", "Club", "Placement"]
+        );
+        assert_eq!(with_tag(&tags, "sick"), tags);
+        assert_eq!(with_tag(&tags, "  "), tags);
+        let full: Vec<String> = (0..MAX_TAGS).map(|i| format!("T{i}")).collect();
+        assert_eq!(with_tag(&full, "New").len(), MAX_TAGS);
+        assert_eq!(without_tag(&tags, "Sick"), ["Club"]);
+        assert_eq!(without_tag(&tags, "Gym"), tags);
     }
 
     #[test]
