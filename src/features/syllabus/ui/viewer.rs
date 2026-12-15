@@ -143,6 +143,15 @@ fn PdfBody(path: String, size: u64, revision: u32) -> Element {
     } else {
         format!("Saved on this device · {}", service::size_label(size))
     };
+    rsx! { PdfView { path, info } }
+}
+
+/// A PDF file: its pages drawn inline on Android, an "Open PDF" button on
+/// desktop. `info` is the caption above it. Also used by Profile for the
+/// virtual ID card. Key it by the file's version: the pages are drawn once
+/// per mount.
+#[component]
+pub fn PdfView(path: String, info: String) -> Element {
     if cfg!(target_os = "android") {
         rsx! { AndroidPages { path, info } }
     } else {

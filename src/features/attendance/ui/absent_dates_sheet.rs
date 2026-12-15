@@ -8,10 +8,9 @@ use crate::features::attendance::logic::course_absences;
 use crate::features::attendance::model::{
     DayRecord, HourCell, HourOverride, HourStatus, LocalDate,
 };
-use crate::features::attendance::overrides::logic::{absence_counts, reason_text};
-use crate::features::attendance::overrides::model::{AbsenceReason, HourKey};
+use crate::features::attendance::overrides::logic::absence_counts;
 use crate::ui::patterns::{StatGrid, StatItem};
-use crate::ui::primitives::{Card, IconName, ListRow, Sheet, Stack, Text, TextVariant};
+use crate::ui::primitives::{Card, Chip, IconName, ListRow, Sheet, Stack, Text, TextVariant};
 use crate::ui::theme::{Space, Tone};
 
 /// Words and colour for one listed hour.
@@ -33,15 +32,14 @@ pub fn hour_line(cell: &HourCell) -> String {
 
 /// Sheet listing one course's missed hours (and OD-covered ones), newest day
 /// first, with header counts (absent hours, days, OD hours). `days` is the
-/// hour-wise grid with the student's marks applied. Absent rows show the
-/// saved reason and, with `on_reason`, can be tapped to set one.
+/// hour-wise grid with the student's marks applied. With `on_od`, each hour
+/// the portal marked absent has a "Mark OD" chip; tapping an OD chip undoes it.
 #[component]
 pub fn AbsentDatesSheet(
     course_code: String,
     course_name: String,
     days: Vec<DayRecord>,
-    #[props(default)] reasons: Vec<(HourKey, AbsenceReason)>,
-    on_reason: Option<EventHandler<(LocalDate, HourCell)>>,
+    on_od: Option<EventHandler<(LocalDate, HourCell)>>,
     on_close: EventHandler<()>,
 ) -> Element {
     let missed = course_absences(&days, &course_code);
@@ -96,22 +94,29 @@ pub fn AbsentDatesSheet(
                         for (i , (date , label , cell)) in rows.into_iter().enumerate() {
                             {
                                 let (status, tone) = absence_status(&cell);
-                                let key = HourKey { date, period: cell.period };
-                                let reason = reasons
-                                    .iter()
-                                    .find(|(k, _)| *k == key)
-                                    .map(|(_, r)| reason_text(r).to_string());
-                                let subtitle = match reason {
-                                    Some(r) => format!("{} · {r}", hour_line(&cell)),
-                                    None => hour_line(&cell),
-                                };
-                                // Reasons are for hours actually missed, not OD ones.
-                                let tap = on_reason
-                                    .filter(|_| cell.effective == HourStatus::Absent)
+                                let od = cell.override_kind == HourOverride::Od;
+                                // OD is for hours the portal marked absent, not
+                                // ones you marked absent yourself.
+                                let chip = on_od
+                                    .filter(|_| od || cell.override_kind == HourOverride::None)
                                     .map(|h| {
                                         let cell = cell.clone();
-                                        EventHandler::new(move |_| h.call((date, cell.clone())))
+                                        rsx! {
+                                            Chip {
+                                                label: if od { "OD" } else { "Mark OD" },
+                                                icon: od.then_some(IconName::Check),
+                                                selected: od,
+                                                tone: Tone::Success,
+                                                onclick: move |_| h.call((date, cell.clone())),
+                                            }
+                                        }
                                     });
+                                // The chip takes the value's place: say the status under it.
+                                let subtitle = if chip.is_some() {
+                                    format!("{} · {status}", hour_line(&cell))
+                                } else {
+                                    hour_line(&cell)
+                                };
                                 rsx! {
                                     ListRow {
                                         key: "{i}",
@@ -120,14 +125,16 @@ pub fn AbsentDatesSheet(
                                         initial: cell.period.0.to_string(),
                                         value: status.to_string(),
                                         status_tone: tone,
-                                        onclick: tap,
+                                        trailing: chip,
                                     }
                                 }
                             }
                         }
                     }
-                    Text { variant: TextVariant::Caption,
-                        "Includes your own marks: an OD hour is listed but not counted as absent. Tap an absent hour to note why."
+                    if on_od.is_some() {
+                        Text { variant: TextVariant::Caption,
+                            "Mark OD on hours you were on duty: they count as present in your numbers until the portal catches up."
+                        }
                     }
                 }
             }

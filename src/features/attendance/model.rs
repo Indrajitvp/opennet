@@ -133,14 +133,6 @@ pub enum ViewMode {
     Hourwise,
 }
 
-/// Hour-wise list filter.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum DayFilter {
-    #[default]
-    All,
-    AbsentOnly, // days with at least one effective absent
-}
-
 /// Which edit mode the hour chips are in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum EditMode {

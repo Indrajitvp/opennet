@@ -159,6 +159,20 @@ pub fn effective_days(days: &WorkingDays, correction: &WorkingDayCorrection) -> 
     out
 }
 
+/// Working days still ahead after today, per weekday: the semester's
+/// (corrected) count minus the days already done (as in [`plan_for`]).
+pub fn days_left(inputs: &PlannerInputs, correction: &WorkingDayCorrection) -> PerWeekday<u32> {
+    let total = effective_days(&inputs.working, correction);
+    let done = effective_days(&inputs.working_done, &WorkingDayCorrection::default());
+    let mut out = PerWeekday::<u32>::default();
+    for d in TEACHING_DAYS {
+        if let Some(n) = slot_mut(&mut out, d) {
+            *n = slot(&total, d).saturating_sub(slot(&done, d));
+        }
+    }
+    out
+}
+
 /// Distinct periods with a class per weekday (default daily hours).
 pub fn daily_hours_from_entries(entries: &[RawEntry]) -> DailyHours {
     use std::collections::BTreeSet;

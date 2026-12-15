@@ -10,7 +10,7 @@ use crate::ui::theme::Tone;
 use crate::ui::IconName;
 
 /// Notifications that arrive while the app is closed (Android): hostel
-/// roll-call reminders, the evening attendance summary, and campus presence
+/// roll-call reminders, the evening attendance summary, exam reminders, and campus presence
 /// for friends. Each change is saved, handed to Android and, the first time,
 /// asks for the permission it needs.
 #[component]
@@ -81,6 +81,18 @@ pub fn NotificationsSection(spec: SectionSpec, state: SettingsState) -> Element 
                             checked: current.daily_summary,
                             label: "Daily attendance",
                             onchange: move |v: bool| update(&|p| p.daily_summary = v),
+                        }
+                    },
+                }
+                ListRow {
+                    title: "Exam reminders",
+                    subtitle: "The evening before an exam and 3 days ahead, including dates you set",
+                    leading: IconName::Clipboard,
+                    trailing: rsx! {
+                        Switch {
+                            checked: current.exam_reminders,
+                            label: "Exam reminders",
+                            onchange: move |v: bool| update(&|p| p.exam_reminders = v),
                         }
                     },
                 }

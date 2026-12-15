@@ -2,13 +2,9 @@
 
 use dioxus::prelude::*;
 
-use super::course_streak_detail::streak_badge;
 use crate::features::attendance::logic;
 use crate::features::attendance::model::{CourseView, Standing, Target};
-use crate::features::attendance::streaks::model::CourseStreak;
-use crate::ui::primitives::{
-    Align, Axis, Badge, BadgeFill, IconName, ProgressBar, Stack, Text, TextVariant,
-};
+use crate::ui::primitives::{Align, Axis, ProgressBar, Stack, Text, TextVariant};
 use crate::ui::theme::{Space, Tone};
 
 /// Traffic-light tone of a present/total pair (see `logic::standing`).
@@ -45,17 +41,10 @@ pub fn advice(present: u32, total: u32, target: Target) -> String {
     }
 }
 
-// TODO(attendance): expandable detail (semester plan, absent dates).
-/// Collapsed row: name + percent, tone-coloured bar, advice ("can skip N"),
-/// and a streak pill when the course has a running streak. Tapping the row
-/// calls `on_open` (the streak sheet).
+/// Collapsed row: name + percent, tone-coloured bar, advice ("can skip N").
+/// Tapping the row calls `on_open` (the course sheet).
 #[component]
-pub fn CourseRow(
-    course: CourseView,
-    target: Target,
-    streak: Option<CourseStreak>,
-    on_open: Option<EventHandler<()>>,
-) -> Element {
+pub fn CourseRow(course: CourseView, target: Target, on_open: Option<EventHandler<()>>) -> Element {
     let tone = standing_tone(course.present, course.total, target);
     let name = course
         .record
@@ -65,7 +54,6 @@ pub fn CourseRow(
     let pct = course.percent.unwrap_or(0.0);
     let pct_label = logic::percent_text(course.percent);
     let detail = advice(course.present, course.total, target);
-    let badge = streak.as_ref().and_then(streak_badge);
     rsx! {
         div {
             class: if on_open.is_some() { "ui-press" } else { "" },
@@ -82,17 +70,7 @@ pub fn CourseRow(
                     Text { variant: TextVariant::Heading, tone, "{pct_label}" }
                 }
                 ProgressBar { value: pct, tone, label: name.clone() }
-                Stack { axis: Axis::Horizontal, align: Align::Between,
-                    Text { variant: TextVariant::Caption, "{detail}" }
-                    if let Some((label, badge_tone)) = badge {
-                        Badge {
-                            label,
-                            tone: badge_tone,
-                            icon: IconName::Award,
-                            fill: BadgeFill::Soft,
-                        }
-                    }
-                }
+                Text { variant: TextVariant::Caption, "{detail}" }
             }
         }
     }

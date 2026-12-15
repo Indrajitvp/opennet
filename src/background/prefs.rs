@@ -63,6 +63,8 @@ pub const DAILY_SPREAD_MIN: u16 = 30;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+// One independent Settings switch per bool; there is no state machine here.
+#[allow(clippy::struct_excessive_bools)]
 pub struct BackgroundPrefs {
     /// Roll-call reminders wanted (Settings switch).
     pub rollcall_reminders: bool,
@@ -72,6 +74,8 @@ pub struct BackgroundPrefs {
     pub rollcall: Option<RollCall>,
     /// End-of-day attendance summary.
     pub daily_summary: bool,
+    /// Exam reminders, checked in the same evening job (`exam_alerts`).
+    pub exam_reminders: bool,
     /// Share your campus zone with friends while the app is closed.
     pub campus_presence: bool,
     /// Random per phone, picked once (see [`load`]): spreads the alarm times.
@@ -84,6 +88,7 @@ impl Default for BackgroundPrefs {
             rollcall_reminders: true,
             rollcall: None,
             daily_summary: true,
+            exam_reminders: true,
             campus_presence: false,
             seed: None,
         }
@@ -95,8 +100,11 @@ impl Default for BackgroundPrefs {
 pub struct Schedule {
     /// Alarms that run the roll-call job.
     pub rollcall: Vec<u16>,
-    /// Alarm that runs the daily summary job.
+    /// Alarm that runs the evening job: the daily summary and exam reminders.
     pub daily: Option<u16>,
+    /// Alarms that run the class-alert job (see `class_alerts`); each alarm
+    /// hands its minute to the job.
+    pub class_alerts: Vec<u16>,
     /// Campus geofence; `None` = not registered.
     pub geofence: Option<Circle>,
 }
@@ -128,16 +136,16 @@ impl BackgroundPrefs {
                     .collect(),
                 None => Vec::new(),
             },
-            daily: self
-                .daily_summary
+            daily: (self.daily_summary || self.exam_reminders)
                 .then_some(DAILY_FROM + (seed / 15) % (DAILY_SPREAD_MIN + 1)),
             geofence: (self.campus_presence && signed_in_friends).then(campus::geofence),
+            class_alerts: Vec::new(),
         }
     }
 
     /// Whether any choice needs the notification permission.
     pub fn wants_notifications(self) -> bool {
-        self.rollcall.is_some() || self.daily_summary
+        self.rollcall.is_some() || self.daily_summary || self.exam_reminders
     }
 }
 
@@ -173,10 +181,13 @@ pub fn save(prefs: BackgroundPrefs) -> Result<(), String> {
     std::fs::write(path, json).map_err(|e| format!("Could not save settings: {e}"))
 }
 
-/// Hands the schedule to Android (no-op elsewhere: the bridge only exists in
-/// the Android app). Android keeps it across reboots and app updates.
+/// Hands the schedule (with the stored class-alert minutes) to Android
+/// (no-op elsewhere: the bridge only exists in the Android app). Android
+/// keeps it across reboots and app updates.
 pub fn push_schedule(prefs: BackgroundPrefs, signed_in_friends: bool) {
-    let Ok(json) = serde_json::to_string(&prefs.schedule(signed_in_friends)) else {
+    let mut schedule = prefs.schedule(signed_in_friends);
+    schedule.class_alerts = super::class_alerts::load().minutes;
+    let Ok(json) = serde_json::to_string(&schedule) else {
         return;
     };
     // Passed as a JS string literal: serde_json quotes and escapes it.
@@ -184,6 +195,14 @@ pub fn push_schedule(prefs: BackgroundPrefs, signed_in_friends: bool) {
     dioxus::prelude::document::eval(&format!(
         "window.OpennetAndroid && window.OpennetAndroid.configureBackground({arg})"
     ));
+}
+
+/// Asks Android for the notification permission (Android 13+), for class
+/// alerts.
+pub fn request_notifications() {
+    dioxus::prelude::document::eval(
+        "window.OpennetAndroid && window.OpennetAndroid.requestNotifications();",
+    );
 }
 
 /// Asks Android for the permissions `prefs` need: notifications (Android 13+)
@@ -359,5 +378,20 @@ mod tests {
         let p: BackgroundPrefs = serde_json::from_str(r#"{"rollcall":"girls"}"#).unwrap();
         assert_eq!(p.rollcall, Some(RollCall::Girls));
         assert!(p.daily_summary);
+        assert!(p.exam_reminders);
+    }
+
+    #[test]
+    fn evening_alarm_runs_for_either_job() {
+        let only_exams = BackgroundPrefs {
+            daily_summary: false,
+            ..Default::default()
+        };
+        assert!(only_exams.schedule(false).daily.is_some());
+        let neither = BackgroundPrefs {
+            exam_reminders: false,
+            ..only_exams
+        };
+        assert_eq!(neither.schedule(false).daily, None);
     }
 }

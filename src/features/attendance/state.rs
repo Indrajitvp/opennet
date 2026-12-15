@@ -4,9 +4,7 @@
 use dioxus::prelude::*;
 
 use super::bunk_planner::model::{CourseBunkPlan, OverallBunkPlan};
-use super::model::{
-    AttendanceSnapshot, CourseView, DayFilter, EditMode, Summary, Target, ViewMode,
-};
+use super::model::{AttendanceSnapshot, CourseView, EditMode, Summary, Target, ViewMode};
 use super::overrides::model::OverrideStore;
 use super::service::AttendanceError;
 
@@ -29,7 +27,6 @@ pub struct AttendanceState {
     pub stale_error: Signal<Option<AttendanceError>>, // refresh failed but cache shown
     pub target: Signal<Target>,
     pub view_mode: Signal<ViewMode>,
-    pub day_filter: Signal<DayFilter>,
     pub edit_mode: Signal<EditMode>,
     pub show_overrides: Signal<bool>, // "OD preview": include OD/manual absents in numbers
     pub overrides: Signal<OverrideStore>,

@@ -1,5 +1,5 @@
 //! Attendance feature: course-wise and hour-wise attendance, bunk planning,
-//! OD / manual-absent overrides, streaks, semester progress and hostel
+//! OD / manual-absent overrides, semester progress and hostel
 //! attendance.
 //!
 //! Layering: `model` (plain data) <- `logic` (pure math, no IO, no UI)
@@ -15,4 +15,3 @@ pub mod bunk_planner; // semester-wide bunk budget from academic calendar + time
 pub mod hostel; // hostel check-in log (separate screen under Home)
 pub mod overrides; // user-entered OD marks, manual absents and absence reasons
 pub mod semester_progress; // smart-card progress bar with CIA / fest markers
-pub mod streaks; // per-course consecutive-present streaks

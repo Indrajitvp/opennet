@@ -146,12 +146,6 @@ pub fn More() -> Element {
                     Route::Courses {},
                 ),
                 (
-                    "Curriculum",
-                    "Syllabus by semester",
-                    IconName::Book,
-                    Route::Curriculum {},
-                ),
-                (
                     "Academic calendar",
                     "Holidays, CIAs, events",
                     IconName::Calendar,

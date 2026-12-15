@@ -117,6 +117,7 @@ mod tests {
             venue: None,
             seat: None,
             portal_status: String::new(),
+            set_by_you: false,
         };
         assert_eq!(when_line(&exam), "Tue 08 Dec \u{b7} 10:00\u{2013}13:00 FN");
     }

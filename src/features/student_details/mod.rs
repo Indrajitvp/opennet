@@ -8,7 +8,9 @@
 //! - `service`: sastrakit storage (per-student settings; DOB in the vault).
 //! - `state`: the `DetailsState` context.
 //! - `ui`: `DetailsPrompt` (the sheet) and `DetailsRow` (Settings → Account).
+//! - `profile` + `id_card`: the Profile screen and its virtual ID card.
 
+pub mod id_card; // the portal's virtual ID card, saved for offline use
 pub mod logic;
 pub mod model;
 pub mod profile;

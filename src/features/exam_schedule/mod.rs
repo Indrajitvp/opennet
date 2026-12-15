@@ -7,6 +7,7 @@
 //! Per user spec: fetching, persistence and refresh priority belong to
 //! sastrakit; this feature never fetches on its own.
 
+pub mod custom; // dates the student sets for exams announced by circular
 pub mod logic;
 pub mod model;
 pub mod service;

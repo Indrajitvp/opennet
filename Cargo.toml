@@ -1,6 +1,6 @@
 [package]
 name = "opennet"
-version = "1.0.2"
+version = "1.0.3"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "Open-source SASTRA student app built on sastrakit."
@@ -9,12 +9,12 @@ publish = false
 build = "build.rs"
 
 [dependencies]
-# sastrakit v1.0.0 (master), pinned to its exact commit.
-sastrakit = { git = "https://github.com/Opennet-sastra/sastrakit", rev = "dbd822c23ce83e3d70eb21b717dccdc604583308", features = ["os-vault"] }
+# sastrakit v1.0.1 (master), pinned to its exact commit.
+sastrakit = { git = "https://github.com/Opennet-sastra/sastrakit", rev = "0f72e633cb9d01b8fb3ce0d9b81d0622f14d1112", features = ["os-vault"] }
 # On-device captcha OCR used as the sign-in captcha solver.
-sastrakit-captcha = { git = "https://github.com/Opennet-sastra/sastrakit", rev = "dbd822c23ce83e3d70eb21b717dccdc604583308" }
+sastrakit-captcha = { git = "https://github.com/Opennet-sastra/sastrakit", rev = "0f72e633cb9d01b8fb3ce0d9b81d0622f14d1112" }
 # Public-site scrapers (faculty directory) that sastrakit does not store or re-export.
-sastrakit-scraper = { git = "https://github.com/Opennet-sastra/sastrakit", rev = "dbd822c23ce83e3d70eb21b717dccdc604583308" }
+sastrakit-scraper = { git = "https://github.com/Opennet-sastra/sastrakit", rev = "0f72e633cb9d01b8fb3ce0d9b81d0622f14d1112" }
 async-trait = "0.1"
 # Today's date for DOB validation; same version sastrakit already pulls in.
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
@@ -70,8 +70,8 @@ module_name_repetitions = "allow"
 must_use_candidate = "allow"
 
 [profile.release]
-opt-level = "z"
-lto = "thin"
-codegen-units = 1
-strip = "symbols"
-panic = "abort"
+opt-level = 3           # Maximum speed optimizations (enables vectorization & aggressive inlining)
+lto = "fat"             # Full cross-crate optimization (slower compile, fastest runtime)
+codegen-units = 1       # Optimizes the entire crate together for maximum throughput
+panic = "abort"         # Removes stack-unwinding overhead and shrinks binary slightly
+strip = "symbols"       # Keeps binary clean without affecting speed

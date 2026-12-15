@@ -3,6 +3,7 @@
 
 pub mod banners; // stale / session-expired notices
 pub mod cells; // kind tone, venue text, countdown badge
+pub mod date_sheet; // set the date of an exam announced by circular
 pub mod hero; // "Next exam · 8 days" countdown card
 pub mod screen; // ExamScheduleScreen
 pub mod timeline; // date blocks with exam cards

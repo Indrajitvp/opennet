@@ -1,13 +1,32 @@
-//! Faculty directory: one scrape of the public site per session, filtered
-//! in memory.
+//! Faculty directory: scraped from the public site, cached on disk for a
+//! month (`faculty/directory.json` in the app data folder) and filtered in
+//! memory.
+//!
+//! Cache rules:
+//! - Open: the saved copy shows at once, whatever its age.
+//! - Older than [`TTL_SECS`]: still shown, and checked again in the
+//!   background ([`fetch`]).
+//! - A fetch replaces the saved copy only when it is complete: every school
+//!   page read, and not suspiciously smaller than the saved copy. A failed or
+//!   half-done fetch leaves the saved copy as it was.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+
+use serde::{Deserialize, Serialize};
+
+/// The saved directory is checked again once it is this old (30 days).
+pub const TTL_SECS: i64 = 30 * 24 * 60 * 60;
+
+/// A fetch with fewer than this share of the saved members is treated as
+/// half done (a school page that answered with a partial list).
+const MIN_SHARE_OF_SAVED: f64 = 0.5;
 
 /// One directory entry with the full public profile (the school page's
 /// profile modal): `https://www.sastra.edu/academics/faculty.html` lists the
 /// schools, and each `…/staffprofiles/schools/<school>.php` page holds every
 /// member of that school.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Faculty {
     /// Stable staff code from the site.
     pub id: String,
@@ -24,26 +43,131 @@ pub struct Faculty {
     pub source_url: String,
 }
 
-/// Directory kept for the rest of the session once fetched.
-static SESSION: Mutex<Option<Arc<Vec<Faculty>>>> = Mutex::new(None);
-
-/// The directory fetched earlier this session, if any.
-pub fn cached() -> Option<Arc<Vec<Faculty>>> {
-    SESSION.lock().ok().and_then(|g| g.clone())
+/// The directory with the time it was fetched.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Directory {
+    pub members: Arc<Vec<Faculty>>,
+    /// Unix seconds of the complete fetch.
+    pub fetched_at: i64,
 }
 
-/// Returns the session copy, or scrapes the public faculty pages (several
-/// requests, one per school) and keeps the result. `force` re-fetches.
-pub async fn load(force: bool) -> Result<Arc<Vec<Faculty>>, String> {
-    if !force {
-        if let Some(c) = cached() {
-            return Ok(c);
+impl Directory {
+    /// Older than [`TTL_SECS`] at `now` (unix seconds).
+    pub fn stale(&self, now: i64) -> bool {
+        now.saturating_sub(self.fetched_at) >= TTL_SECS
+    }
+}
+
+/// On-disk form.
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    fetched_at: i64,
+    members: Vec<Faculty>,
+}
+
+/// In memory once read or fetched.
+static SESSION: Mutex<Option<Directory>> = Mutex::new(None);
+/// One fetch at a time (screen reopened while the background check runs).
+static FETCHING: AtomicBool = AtomicBool::new(false);
+
+/// Unix seconds now.
+pub fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
+fn file() -> Option<std::path::PathBuf> {
+    crate::ui::theme::prefs::data_dir().map(|d| d.join("faculty").join("directory.json"))
+}
+
+/// The saved directory (memory, else disk), whatever its age.
+pub fn cached() -> Option<Directory> {
+    if let Some(d) = SESSION.lock().ok().and_then(|g| g.clone()) {
+        return Some(d);
+    }
+    let saved: Saved = serde_json::from_slice(&std::fs::read(file()?).ok()?).ok()?;
+    if saved.members.is_empty() {
+        return None;
+    }
+    let dir = Directory {
+        members: Arc::new(saved.members),
+        fetched_at: saved.fetched_at,
+    };
+    if let Ok(mut g) = SESSION.lock() {
+        *g = Some(dir.clone());
+    }
+    Some(dir)
+}
+
+fn save(dir: &Directory) -> Result<(), String> {
+    let path = file().ok_or("no app data folder")?;
+    let json = serde_json::to_vec(&Saved {
+        fetched_at: dir.fetched_at,
+        members: dir.members.as_ref().clone(),
+    })
+    .map_err(|e| e.to_string())?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    // Temp file + rename: a crash mid-write keeps the previous copy.
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, json)
+        .and_then(|()| std::fs::rename(&tmp, &path))
+        .map_err(|e| e.to_string())
+}
+
+/// Whether a fresh list may replace `saved`: not empty, and not much
+/// smaller (a half-read site).
+pub fn complete_enough(fresh: usize, saved: Option<usize>) -> bool {
+    #[allow(clippy::cast_precision_loss)] // member counts are small
+    let enough = saved.is_none_or(|n| fresh as f64 >= n as f64 * MIN_SHARE_OF_SAVED);
+    fresh > 0 && enough
+}
+
+/// Scrapes the whole directory (one request per school). Succeeds only when
+/// every school page was read; then the result is saved and kept in memory.
+/// Any failure leaves the saved copy untouched. `Ok(None)`: another fetch is
+/// already running.
+pub async fn fetch() -> Result<Option<Directory>, String> {
+    /// Clears `FETCHING` even when the task is dropped mid-fetch (the
+    /// screen closed).
+    struct Running;
+    impl Drop for Running {
+        fn drop(&mut self) {
+            FETCHING.store(false, Ordering::Release);
         }
     }
+    if FETCHING.swap(true, Ordering::AcqRel) {
+        return Ok(None);
+    }
+    let _running = Running;
+    fetch_complete().await.map(Some)
+}
+
+async fn fetch_complete() -> Result<Directory, String> {
+    use sastrakit_scraper::public::faculty::{fetch_faculty_schools, fetch_school_faculty};
     let client = sastrakit_scraper::public::public_client();
-    let members = sastrakit_scraper::public::faculty::fetch_all_faculty(&client)
+    let schools = fetch_faculty_schools(&client)
         .await
         .map_err(|e| e.to_string())?;
+    let mut members = Vec::new();
+    for school in &schools {
+        // Unlike `fetch_all_faculty`, a school that fails fails the fetch:
+        // a directory missing a school must not replace a complete one.
+        let part = fetch_school_faculty(&client, school)
+            .await
+            .map_err(|e| format!("{}: {e}", school.name))?;
+        members.extend(part);
+    }
+    let saved = cached().map(|d| d.members.len());
+    if !complete_enough(members.len(), saved) {
+        return Err(format!(
+            "only {} faculty found (saved: {}); keeping the saved directory",
+            members.len(),
+            saved.unwrap_or(0)
+        ));
+    }
     let mut list: Vec<Faculty> = members
         .into_iter()
         .map(|m| Faculty {
@@ -61,11 +185,18 @@ pub async fn load(force: bool) -> Result<Arc<Vec<Faculty>>, String> {
         })
         .collect();
     sort_by_position(&mut list);
-    let list = Arc::new(list);
-    if let Ok(mut g) = SESSION.lock() {
-        *g = Some(list.clone());
+    let dir = Directory {
+        members: Arc::new(list),
+        fetched_at: now_unix(),
+    };
+    if let Err(e) = save(&dir) {
+        // Still shown this session; fetched again next launch.
+        log::warn!("faculty: could not save the directory: {e}");
     }
-    Ok(list)
+    if let Ok(mut g) = SESSION.lock() {
+        *g = Some(dir.clone());
+    }
+    Ok(dir)
 }
 
 /// Seniority of a designation, lower = more senior: leadership (Vice
@@ -182,6 +313,25 @@ mod tests {
             designation: role.into(),
             ..f(name, "School of Computing", None)
         }
+    }
+
+    #[test]
+    fn half_done_fetches_never_replace_the_saved_copy() {
+        assert!(complete_enough(900, None));
+        assert!(complete_enough(880, Some(900)));
+        assert!(complete_enough(450, Some(900)));
+        assert!(!complete_enough(300, Some(900)));
+        assert!(!complete_enough(0, None));
+    }
+
+    #[test]
+    fn stale_after_a_month() {
+        let dir = Directory {
+            members: Arc::new(Vec::new()),
+            fetched_at: 1_000,
+        };
+        assert!(!dir.stale(1_000 + TTL_SECS - 1));
+        assert!(dir.stale(1_000 + TTL_SECS));
     }
 
     #[test]

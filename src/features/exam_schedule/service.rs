@@ -7,7 +7,7 @@ use dioxus::prelude::spawn;
 use sastrakit::{ErrorKind, Event, Resource, Sastrakit, SyncOptions};
 
 use super::logic;
-use super::model::{Exam, ExamChange};
+use super::model::{Exam, ExamChange, LocalDate};
 
 /// Error surfaced to the UI (maps to banner / empty-state copy).
 #[derive(Clone, Debug, PartialEq)]
@@ -28,6 +28,14 @@ pub struct ExamUpdate {
 /// Current exams from sastrakit storage (persisted snapshot; instant on start).
 pub fn read_exams(sync: &Sastrakit, lab_codes: &[String]) -> Vec<Exam> {
     logic::normalize(&sync.exam_schedule().unwrap_or_default(), lab_codes)
+}
+
+/// The portal's exams with the dates the student set filled in
+/// (`custom::apply`). For the background reminders.
+pub fn read_with_dates(sync: &Sastrakit, today: LocalDate) -> Vec<Exam> {
+    let mut exams = read_exams(sync, &[]);
+    super::custom::apply(&mut exams, &super::custom::load(sync), today);
+    exams
 }
 
 /// Unix seconds of the last successful exams sync, if any.

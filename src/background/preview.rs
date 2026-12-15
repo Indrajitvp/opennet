@@ -6,8 +6,10 @@
 //! ```text
 //! cargo run -- --bg rollcall boys [--at 21:00] [--date 2026-12-10]
 //! cargo run -- --bg daily [--date 2026-12-10]
+//! cargo run -- --bg exams [--date 2026-12-10]
 //! cargo run -- --bg zone 10.7286,79.0187,12 [--share]
 //! cargo run -- --bg schedule
+//! cargo run -- --bg alerts
 //! ```
 //!
 //! `rollcall` and `daily` sync from the portal first (like the phone does),
@@ -26,8 +28,10 @@ use crate::features::timetable::service::local_now;
 const USAGE: &str = "usage:
   opennet --bg rollcall <girls|boys> [--at HH:MM] [--date YYYY-MM-DD]
   opennet --bg daily [--date YYYY-MM-DD]
+  opennet --bg exams [--date YYYY-MM-DD]
   opennet --bg zone <lat,lon,accuracy_m> [--share]
-  opennet --bg schedule";
+  opennet --bg schedule
+  opennet --bg alerts";
 
 /// Runs `--bg ...` if the arguments ask for it; returns the exit code.
 pub fn from_args() -> Option<i32> {
@@ -104,8 +108,10 @@ async fn run(args: &[String]) -> Result<(), String> {
             preview_rollcall(rc, date, at).await;
         }
         Some("daily") => preview_daily(date).await?,
+        Some("exams") => preview_exams(date).await?,
         Some("zone") => preview_zone(args).await?,
         Some("schedule") => preview_schedule(),
+        Some("alerts") => preview_alerts(),
         _ => return Err("unknown --bg command".into()),
     }
     Ok(())
@@ -138,6 +144,21 @@ async fn preview_rollcall(rc: RollCall, date: LocalDate, at: u16) {
         at % 60
     );
     print_notice(rollcall::reminder(rc, state, at).as_ref());
+}
+
+async fn preview_exams(date: LocalDate) -> Result<(), String> {
+    use crate::features::exam_schedule::{logic, service::read_with_dates};
+    let kit = jobs::kit().ok_or("not signed in to the portal on this computer")?;
+    println!("Syncing the exam schedule (if out of date)…");
+    let notice = jobs::exam_notice(date).await;
+    println!("Exams (portal dates, then the ones you set):");
+    for e in read_with_dates(&kit, date) {
+        let day = e.date.map_or_else(|| "TBA".to_owned(), logic::date_label);
+        let by = if e.set_by_you { "  (set by you)" } else { "" };
+        println!("  {day:<12} {} {}{by}", e.key.course_code, e.course_name);
+    }
+    print_notice(notice.as_ref());
+    Ok(())
 }
 
 async fn preview_daily(date: LocalDate) -> Result<(), String> {
@@ -218,4 +239,51 @@ fn preview_schedule() {
         "Geofence (registered only when sharing is on): {:?}",
         s.geofence
     );
+    println!(
+        "Class-alert alarms: {:?}",
+        super::class_alerts::load()
+            .minutes
+            .iter()
+            .map(|m| hm(*m))
+            .collect::<Vec<_>>()
+    );
+}
+
+/// The saved class alerts, their alarm minutes, and what each alarm would
+/// post today (from the saved timetable and calendar).
+fn preview_alerts() {
+    use super::class_alerts;
+    use crate::features::timetable::model::{ClockTime, LocalDateTime};
+    let stored = class_alerts::load();
+    if stored.alerts.is_empty() {
+        println!("No class alerts. Add one from Timetable → bell button.");
+        return;
+    }
+    for a in &stored.alerts {
+        let state = if a.on { "on" } else { "off" };
+        println!(
+            "#{} {} ({}): {} [{state}]",
+            a.id,
+            a.name,
+            a.code,
+            class_alerts::summary(a)
+        );
+    }
+    let today = local_now().date;
+    for &m in &stored.minutes {
+        let at = format!("{:02}:{:02}", m / 60, m % 60);
+        let notices = jobs::class_alert_notices(
+            m,
+            LocalDateTime {
+                date: today,
+                time: ClockTime(m),
+            },
+        );
+        if notices.is_empty() {
+            println!("{at}: nothing today");
+        }
+        for n in &notices {
+            println!("{at}: {} | {}", n.title, n.body.replace('\n', " / "));
+        }
+    }
 }

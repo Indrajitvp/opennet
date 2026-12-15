@@ -6,7 +6,7 @@ use crate::features::exam_schedule::logic;
 use crate::features::exam_schedule::model::{ExamKind, ExamRow};
 use crate::ui::{Badge, Text, TextVariant, Tone};
 
-/// Tone for an exam kind (badge and accent stripe).
+/// Tone for an exam kind (its badge).
 pub fn kind_tone(kind: ExamKind) -> Tone {
     match kind {
         ExamKind::Cia => Tone::Info,

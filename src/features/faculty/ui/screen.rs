@@ -18,34 +18,57 @@ const MAX_ROWS: usize = 150;
 /// Chip key for "every school".
 const ALL: &str = "__all";
 
-/// Fetches the directory when opened (once per session), then filters it as
-/// the user types or picks a school. Tapping a row opens the profile sheet.
-/// States: Loading (Skeleton), Failed (`EmptyState` + Retry), no match
-/// (`EmptyState`), Ready.
+/// Shows the saved directory at once (a month-long disk cache, see
+/// `service`); with none saved, fetches it. A copy older than a month is
+/// still shown while a quiet background check runs: a complete result
+/// replaces it, a failed or half-done one is dropped without a word. Then
+/// filters as the user types or picks a school; tapping a row opens the
+/// profile sheet. States: Loading (Skeleton), Failed (`EmptyState` + Retry),
+/// no match (`EmptyState`), Ready.
 #[component]
 pub fn FacultyScreen() -> Element {
-    let mut all = use_signal(|| service::cached().map(|c| c.as_ref().clone()));
+    let saved = use_hook(service::cached);
+    let mut all = use_signal({
+        let saved = saved.clone();
+        move || saved.map(|d| d.members.as_ref().clone())
+    });
     let mut loading = use_signal(|| all.peek().is_none());
     let mut error = use_signal(|| None::<String>);
     let mut query = use_signal(String::new);
     let mut school = use_signal(|| None::<String>);
     let mut open = use_signal(|| None::<Faculty>);
 
-    let mut load = move |force: bool| {
+    // Foreground fetch: nothing saved yet, or Retry.
+    let mut load = move || {
         loading.set(true);
         error.set(None);
         spawn(async move {
-            match service::load(force).await {
-                Ok(list) => all.set(Some(list.as_ref().clone())),
+            match service::fetch().await {
+                Ok(Some(dir)) => all.set(Some(dir.members.as_ref().clone())),
+                // The background check is already fetching; it fills the
+                // memory copy when done.
+                Ok(None) => {
+                    if let Some(dir) = service::cached() {
+                        all.set(Some(dir.members.as_ref().clone()));
+                    }
+                }
                 Err(e) => error.set(Some(e)),
             }
             loading.set(false);
         });
     };
-    use_hook(move || {
-        if all.peek().is_none() {
-            load(false);
+    use_hook(move || match saved {
+        None => load(),
+        Some(dir) if dir.stale(service::now_unix()) => {
+            spawn(async move {
+                match service::fetch().await {
+                    Ok(Some(fresh)) => all.set(Some(fresh.members.as_ref().clone())),
+                    Ok(None) => {}
+                    Err(e) => log::info!("faculty: background check failed, keeping saved: {e}"),
+                }
+            });
         }
+        Some(_) => {}
     });
 
     let list = all.read().clone();
@@ -119,7 +142,7 @@ pub fn FacultyScreen() -> Element {
                 message: error().unwrap_or_else(|| "Check your connection and try again.".into()),
                 tone: Tone::Danger,
                 action_label: "Retry",
-                on_action: move |()| load(true),
+                on_action: move |()| load(),
             }
         }
     };

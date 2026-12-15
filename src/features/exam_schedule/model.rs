@@ -47,6 +47,9 @@ pub struct Exam {
     pub venue: Option<String>, // MISSING FROM SASTRAKIT; column hidden while all None
     pub seat: Option<String>,  // MISSING FROM SASTRAKIT; column hidden while all None
     pub portal_status: String, // raw 5th portal column, shown as a note if non-empty
+    /// The date came from the student (`custom`), not the portal: lab and
+    /// other exams are announced by circular.
+    pub set_by_you: bool,
 }
 
 /// Where an exam sits relative to today (drives row styling).
@@ -56,7 +59,7 @@ pub enum ExamStatus {
     Today, // strong highlight + "Today" badge
     Next,  // the first upcoming date (all exams on that date)
     Upcoming,
-    Undated, // date TBA
+    Undated, // date TBA (moves to Past once the semester's exams are over)
 }
 
 /// One rendered table row: exam + everything derived for "today".

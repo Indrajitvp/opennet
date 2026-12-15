@@ -6,6 +6,7 @@ use std::time::Duration;
 use dioxus::prelude::*;
 use sastrakit::Sastrakit;
 
+use super::custom::{self, CustomDates};
 use super::logic;
 use super::model::{
     Exam, ExamGroup, ExamHint, ExamRow, ExamStatus, GroupBy, LocalDate, SortDir, SortKey,
@@ -28,7 +29,9 @@ pub enum LoadState {
 /// Source signals.
 #[derive(Clone, Copy)]
 pub struct ExamScheduleState {
-    pub exams: Signal<Vec<Exam>>,
+    pub exams: Signal<Vec<Exam>>, // the portal's, without the dates the student set
+    pub custom: Signal<CustomDates>, // dates the student set (`custom`)
+    pub editing: Signal<Option<Exam>>, // exam whose date sheet is open
     pub load: Signal<LoadState>,
     pub stale_error: Signal<Option<ExamScheduleError>>, // refresh failed, rows shown
     pub today: Signal<LocalDate>,                       // updated at local midnight
@@ -88,6 +91,11 @@ fn use_exam_state() -> ExamScheduleState {
             Some(_) => LoadState::Ready,
         }
     });
+    let custom = use_signal({
+        let kit = kit.clone();
+        move || kit.as_ref().map(custom::load).unwrap_or_default()
+    });
+    let editing = use_signal(|| None::<Exam>);
     let stale_error = use_signal(|| None::<ExamScheduleError>);
     let mut today = use_signal(|| local_now().date);
     let show_past = use_signal(|| false);
@@ -132,6 +140,8 @@ fn use_exam_state() -> ExamScheduleState {
 
     ExamScheduleState {
         exams,
+        custom,
+        editing,
         load,
         stale_error,
         today,
@@ -142,7 +152,12 @@ fn use_exam_state() -> ExamScheduleState {
 }
 
 fn derive(state: ExamScheduleState) -> ExamScheduleDerived {
-    let rows = use_memo(move || logic::build_rows(&state.exams.read(), (state.today)()));
+    let rows = use_memo(move || {
+        let today = (state.today)();
+        let mut exams = state.exams.read().clone();
+        custom::apply(&mut exams, &state.custom.read(), today);
+        logic::build_rows(&exams, today)
+    });
     let groups = use_memo(move || visible_groups(&rows.read(), (state.show_past)()));
     let hint = use_memo(move || logic::exam_hint(&rows.read()));
     let past_count = use_memo(move || {
@@ -186,6 +201,25 @@ pub fn use_exam_hint() -> Memo<ExamHint> {
     }
     let state = use_exam_state();
     derive(state).hint
+}
+
+/// Saves (or clears, with `None`) the date the student set for `exam`.
+pub fn set_date(
+    state: ExamScheduleState,
+    exam: &Exam,
+    value: Option<custom::SetDate>,
+) -> Result<(), String> {
+    let kit = state
+        .kit
+        .peek()
+        .clone()
+        .ok_or("Sign in to save exam dates.")?;
+    let today = *state.today.peek();
+    let next = custom::with(&state.custom.peek(), custom::key(&exam.key), value, today);
+    custom::save(&kit, &next)?;
+    let mut signal = state.custom;
+    signal.set(next);
+    Ok(())
 }
 
 /// Pull-to-refresh: asks sastrakit for priority refresh; sets `stale_error` on failure.
@@ -246,6 +280,7 @@ mod tests {
                 venue: None,
                 seat: None,
                 portal_status: String::new(),
+                set_by_you: false,
             },
             status,
             days_left: Some(i32::from(day) - 3),

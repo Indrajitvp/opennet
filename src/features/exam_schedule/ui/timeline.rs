@@ -1,14 +1,18 @@
 //! The schedule as a vertical timeline: one block per date (big day number on
 //! the left, that day's exams as cards on the right). Today is filled with the
-//! primary colour, the next exam day is tinted, past days are dimmed.
+//! primary colour, the next exam day is tinted, past days are dimmed. Cards
+//! are plain (no accent strip); the kind shows as a badge. TBA exams, which
+//! the portal never dates (labs and others come by circular), get a "Set
+//! date" action (`date_sheet`).
 
 use dioxus::prelude::*;
 
 use crate::features::exam_schedule::logic;
-use crate::features::exam_schedule::model::{ExamGroup, ExamRow, ExamStatus};
+use crate::features::exam_schedule::model::{ExamGroup, ExamRow, ExamStatus, Session};
 use crate::features::exam_schedule::state::{use_exam_schedule, LoadState};
 use crate::ui::{
-    Badge, Card, EmptyState, Icon, IconName, Skeleton, Space, Stack, Text, TextVariant,
+    Badge, Button, ButtonSize, ButtonVariant, Card, EmptyState, Icon, IconName, Skeleton, Space,
+    Stack, Text, TextVariant, Tone,
 };
 
 use super::cells::{kind_tone, venue_text, CountdownBadge};
@@ -67,6 +71,9 @@ fn DayBlock(group: ExamGroup) -> Element {
                     span { class: "ex-day__wd", "{logic::weekday_short(logic::weekday_of(d))}" }
                     span { class: "ex-day__num", "{d.day}" }
                     span { class: "ex-day__mon", "{logic::month_short(d.month)}" }
+                } else if group.status == ExamStatus::Past {
+                    // Semester over without a date (see `logic::build_rows`).
+                    span { class: "ex-day__num ex-day__num--tba", "No date" }
                 } else {
                     span { class: "ex-day__num ex-day__num--tba", "TBA" }
                 }
@@ -85,26 +92,39 @@ fn DayBlock(group: ExamGroup) -> Element {
 
 #[component]
 fn ExamItem(row: ExamRow) -> Element {
+    let (state, _) = use_exam_schedule();
+    let mut editing = state.editing;
     let exam = &row.exam;
     let tone = kind_tone(exam.key.kind);
     let range = logic::time_range_label(&exam.time);
-    let session = logic::session_label(exam.time.session);
+    let session = match exam.time.session {
+        Session::Forenoon if exam.set_by_you => "Forenoon (FN)",
+        Session::Afternoon if exam.set_by_you => "Afternoon (AN)",
+        s => logic::session_label(s),
+    };
     let time = match (range.is_empty(), session.is_empty()) {
         (false, false) => format!("{range} \u{b7} {session}"),
         (false, true) => range,
         (true, false) => session.to_string(),
+        (true, true) if exam.date.is_none() => "Date not announced".to_string(),
         (true, true) => "Time not announced".to_string(),
     };
     let venue = venue_text(&row);
     let note = exam.portal_status.trim().to_string();
+    // Only dates the portal doesn't have can be set; not after the semester.
+    let settable = (exam.date.is_none() && row.status != ExamStatus::Past) || exam.set_by_you;
+    let for_sheet = exam.clone();
     rsx! {
-        div { class: "ex-item", style: "--ex-accent:{tone.var()}",
+        div { class: "ex-item",
             div { class: "ex-item__head",
                 span { class: "ex-item__title", "{exam.course_name}" }
             }
             div { class: "ex-item__tags",
                 span { class: "ex-item__code", "{exam.key.course_code}" }
                 Badge { label: logic::kind_label(exam.key.kind), tone }
+                if exam.set_by_you {
+                    Badge { label: "Date set by you", tone: Tone::Neutral, icon: IconName::Pencil }
+                }
             }
             div { class: "ex-item__line",
                 Icon { name: IconName::Clock, size: 16 }
@@ -118,6 +138,17 @@ fn ExamItem(row: ExamRow) -> Element {
             }
             if !note.is_empty() {
                 Text { variant: TextVariant::Caption, muted: true, "{note}" }
+            }
+            if settable {
+                div { class: "ex-item__actions",
+                    Button {
+                        label: if exam.set_by_you { "Change date" } else { "Set date" },
+                        icon: if exam.set_by_you { IconName::Pencil } else { IconName::Calendar },
+                        variant: ButtonVariant::Secondary,
+                        size: ButtonSize::Sm,
+                        onclick: move |_| editing.set(Some(for_sheet.clone())),
+                    }
+                }
             }
         }
     }
@@ -148,7 +179,9 @@ pub const CSS: &str = "\
 .ex-day__num--tba{font-size:var(--fs-md)}\
 .ex-day__list{flex:1;min-width:0;display:flex;flex-direction:column;gap:var(--space-sm)}\
 .ex-day__when{display:flex;min-height:22px;align-items:center}\
-.ex-item{display:flex;flex-direction:column;gap:6px;padding:var(--space-md) var(--space-lg);border-radius:var(--radius-md);background:var(--c-surface);border-left:4px solid var(--ex-accent,var(--c-primary))}\
+.ex-item{display:flex;flex-direction:column;gap:6px;padding:var(--space-md) var(--space-lg);border-radius:var(--radius-md);background:var(--c-surface);border:1px solid var(--c-border)}\
+.ex-day--today .ex-item{border-color:var(--c-primary)}\
+.ex-item__actions{display:flex;justify-content:flex-end;margin-top:2px}\
 .ex-item__title{font-size:16px;font-weight:700;line-height:1.3;overflow-wrap:anywhere}\
 .ex-item__tags{display:flex;align-items:center;gap:var(--space-sm);flex-wrap:wrap}\
 .ex-item__code{font-size:var(--fs-sm);font-weight:600;color:var(--c-text-secondary);letter-spacing:.02em}\

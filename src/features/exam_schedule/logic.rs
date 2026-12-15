@@ -320,6 +320,7 @@ pub fn normalize(raw: &[sastrakit::ExamView], lab_codes: &[String]) -> Vec<Exam>
             venue: non_empty(&row.venue),
             seat: non_empty(&row.seat),
             portal_status: row.status_note.as_deref().unwrap_or("").trim().to_string(),
+            set_by_you: false,
         };
         if !out.contains(&exam) {
             out.push(exam);
@@ -341,17 +342,24 @@ pub fn row_key(exam: &Exam) -> String {
 
 /// Derives status + countdown for every exam. `Next` = all exams on the
 /// earliest date strictly after today.
+///
+/// The semester's exams are over once every dated exam (the portal's or one
+/// the student set) is in the past. Exams still without a date then move to
+/// Past: the circular never came, or the student didn't set it. The end of
+/// the exams differs every semester, so this follows the dates themselves.
 pub fn build_rows(exams: &[Exam], today: LocalDate) -> Vec<ExamRow> {
     let days: Vec<Option<i32>> = exams
         .iter()
         .map(|e| e.date.map(|d| days_between(today, d)))
         .collect();
     let next = days.iter().flatten().copied().filter(|d| *d > 0).min();
+    let semester_over = days.iter().flatten().max().is_some_and(|last| *last < 0);
     exams
         .iter()
         .zip(days)
         .map(|(exam, days_left)| {
             let status = match days_left {
+                None if semester_over => ExamStatus::Past,
                 None => ExamStatus::Undated,
                 Some(d) if d < 0 => ExamStatus::Past,
                 Some(0) => ExamStatus::Today,
@@ -626,6 +634,7 @@ mod tests {
             venue: None,
             seat: None,
             portal_status: String::new(),
+            set_by_you: false,
         }
     }
 
@@ -716,6 +725,29 @@ mod tests {
                 ExamStatus::Upcoming,
                 ExamStatus::Undated
             ]
+        );
+    }
+
+    #[test]
+    fn undated_exams_move_to_past_once_the_last_exam_is_over() {
+        let labs = |today| -> Vec<ExamStatus> {
+            let exams = vec![
+                exam("A", ExamKind::EndSem, Some(d(2026, 12, 1)), Some(600)),
+                exam("B", ExamKind::EndSem, Some(d(2026, 12, 10)), Some(600)),
+                exam("LAB", ExamKind::Lab, None, None),
+            ];
+            rows(&exams, today).iter().map(|r| r.status).collect()
+        };
+        // B still ahead (or today): the lab may still come.
+        assert_eq!(labs(d(2026, 12, 3))[2], ExamStatus::Undated);
+        assert_eq!(labs(d(2026, 12, 10))[2], ExamStatus::Undated);
+        // The day after the last exam, the semester's exams are over.
+        assert_eq!(labs(d(2026, 12, 11))[2], ExamStatus::Past);
+        // Nothing dated yet (schedule not out): stays upcoming.
+        let only_tba = vec![exam("LAB", ExamKind::Lab, None, None)];
+        assert_eq!(
+            rows(&only_tba, d(2026, 12, 11))[0].status,
+            ExamStatus::Undated
         );
     }
 

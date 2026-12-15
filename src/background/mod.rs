@@ -1,6 +1,6 @@
 //! Work that runs while the app is closed (Android only): hostel roll-call
-//! reminders, the end-of-day attendance summary and campus presence for the
-//! friends map.
+//! reminders, the end-of-day attendance summary, exam reminders, class alerts
+//! and campus presence for the friends map.
 //!
 //! Android owns the timing (alarms, the campus geofence, location updates; see
 //! `android/MainActivity.kt`), Rust owns the decisions. The app sends the
@@ -11,13 +11,16 @@
 //! show ([`notice::Notice`]).
 //!
 //! - [`prefs`]: the user's choices and the schedule derived from them.
-//! - [`rollcall`], [`daily`], [`campus`]: pure decisions, unit-tested.
+//! - [`rollcall`], [`daily`], [`exam_alerts`], [`class_alerts`], [`campus`]: pure decisions,
+//!   unit-tested.
 //! - [`jobs`]: the IO around them (sastrakit sync, Supabase presence).
 //! - `preview` (desktop): `cargo run -- --bg ...` runs a job against your
 //!   desktop account and prints what the phone would show.
 
 pub mod campus;
+pub mod class_alerts;
 pub mod daily;
+pub mod exam_alerts;
 pub mod jobs;
 pub mod notice;
 pub mod prefs;

@@ -6,7 +6,9 @@
 use sastrakit::{Resource, Sastrakit, SyncOptions};
 
 use super::campus;
+use super::class_alerts;
 use super::daily::{self, Marked as MarkedHour, Planned};
+use super::exam_alerts;
 use super::notice::{Channel, Notice, TEST_ID};
 use super::prefs;
 use super::rollcall::{self, LogState};
@@ -32,6 +34,8 @@ pub enum Job {
     TestRollCall,
     /// Settings → Developer: today's summary now; always posts something.
     TestDaily,
+    /// A class-alert alarm, for the alerts due at `minute` (since midnight).
+    ClassAlert { minute: u16 },
 }
 
 impl Job {
@@ -43,6 +47,9 @@ impl Job {
             "test_rollcall" => Self::TestRollCall,
             "test_daily" => Self::TestDaily,
             "left_campus" => Self::LeftCampus,
+            "class_alert" => Self::ClassAlert {
+                minute: arg.trim().parse().ok()?,
+            },
             "fix" => {
                 let mut it = arg.split(',').map(|v| v.trim().parse::<f64>());
                 let (Some(Ok(lat)), Some(Ok(lon)), Some(Ok(accuracy_m))) =
@@ -76,8 +83,16 @@ pub async fn run(job: Job) -> Vec<Notice> {
                 .collect(),
             None => Vec::new(),
         },
-        Job::Daily if prefs.daily_summary => daily_notice(now.date).await.into_iter().collect(),
-        Job::Daily => Vec::new(),
+        Job::Daily => {
+            let mut out = Vec::new();
+            if prefs.daily_summary {
+                out.extend(daily_notice(now.date).await);
+            }
+            if prefs.exam_reminders {
+                out.extend(exam_notice(now.date).await);
+            }
+            out
+        }
         Job::TestRollCall => {
             vec![within_test_time(test_rollcall(prefs.rollcall, now.date), Channel::Rollcall).await]
         }
@@ -98,7 +113,29 @@ pub async fn run(job: Job) -> Vec<Notice> {
             share(None).await;
             Vec::new()
         }
+        Job::ClassAlert { minute } => class_alert_notices(minute, now),
     }
+}
+
+/// The class alerts due at `minute`, against today's schedule as the saved
+/// timetable and academic calendar have it. Reads the local store only.
+pub fn class_alert_notices(
+    minute: u16,
+    now: crate::features::timetable::model::LocalDateTime,
+) -> Vec<Notice> {
+    let alerts = class_alerts::load();
+    if !alerts.alerts.iter().any(|a| a.on) {
+        return Vec::new();
+    }
+    let Some(kit) = kit() else {
+        return Vec::new();
+    };
+    let week = crate::features::attendance::service::timetable_week(&kit).unwrap_or_default();
+    week.iter()
+        .find(|d| d.date == now.date)
+        .map_or_else(Vec::new, |d| {
+            class_alerts::due(&alerts.alerts, &d.order, &d.slots, minute, now.time.0)
+        })
 }
 
 /// The active account's store, if it is signed in to the portal.
@@ -263,6 +300,16 @@ pub async fn daily_notice(today: LocalDate) -> Option<Notice> {
     daily::summarize(&planned, &marked).map(|s| daily::notice(&s))
 }
 
+/// Exam reminder for the evening of `today` (`exam_alerts`): refreshes the
+/// portal's schedule when sastrakit thinks it is out of date, then adds the
+/// dates the student set. Quiet without an exam 1 or 3 days away.
+pub async fn exam_notice(today: LocalDate) -> Option<Notice> {
+    use crate::features::exam_schedule::service::read_with_dates;
+    let kit = kit()?;
+    sync_with(&kit, [Resource::ExamSchedule], false).await;
+    exam_alerts::reminder(&read_with_dates(&kit, today), today)
+}
+
 /// `date`'s classes from the timetable and its hours from the attendance
 /// grid, with your OD / manual-absent marks applied (as on the attendance
 /// screen). Reads the local store only.
@@ -344,5 +391,10 @@ mod tests {
         assert_eq!(Job::parse("fix", "10.5"), None);
         assert_eq!(Job::parse("nope", ""), None);
         assert_eq!(Job::parse("test_daily", ""), Some(Job::TestDaily));
+        assert_eq!(
+            Job::parse("class_alert", "515"),
+            Some(Job::ClassAlert { minute: 515 })
+        );
+        assert_eq!(Job::parse("class_alert", ""), None);
     }
 }

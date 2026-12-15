@@ -4,6 +4,7 @@
 use dioxus::prelude::*;
 
 use super::banners::ExamBanners;
+use super::date_sheet::ExamDateSheet;
 use super::hero::NextExamHero;
 use super::timeline::{ExamTimeline, CSS};
 use super::toolbar::ExamToolbar;
@@ -109,6 +110,7 @@ pub fn ExamScheduleScreen() -> Element {
             },
             style { "{CSS}" }
             {body}
+            ExamDateSheet {}
         }
     }
 }

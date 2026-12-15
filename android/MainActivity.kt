@@ -308,9 +308,12 @@ object BgSchedule {
     private const val KEY = "schedule"
     const val ACTION_ALARM = "dev.dioxus.main.BG_ALARM"
     const val EXTRA_KIND = "kind"
+    const val EXTRA_ARG = "arg"
     private const val ROLLCALL_CODE = 100 // + index
     private const val MAX_ROLLCALL = 4
     private const val DAILY_CODE = 200
+    private const val CLASS_CODE = 400 // + index
+    private const val MAX_CLASS = 24 // src/background/class_alerts.rs MAX_ALARMS
 
     fun configure(context: Context, json: String) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, json).apply()
@@ -328,6 +331,7 @@ object BgSchedule {
         val alarms = context.getSystemService(AlarmManager::class.java) ?: return
         for (i in 0 until MAX_ROLLCALL) alarms.cancel(alarm(context, "rollcall", ROLLCALL_CODE + i))
         alarms.cancel(alarm(context, "daily", DAILY_CODE))
+        for (i in 0 until MAX_CLASS) alarms.cancel(alarm(context, "class_alert", CLASS_CODE + i))
 
         val rollcall = schedule.optJSONArray("rollcall") ?: JSONArray()
         for (i in 0 until minOf(rollcall.length(), MAX_ROLLCALL)) {
@@ -336,13 +340,21 @@ object BgSchedule {
         if (!schedule.isNull("daily")) {
             at(alarms, schedule.getInt("daily"), alarm(context, "daily", DAILY_CODE))
         }
+        // Class alerts: one daily alarm per minute; the job gets the minute
+        // and works out from today's timetable whether anything is due.
+        val classes = schedule.optJSONArray("class_alerts") ?: JSONArray()
+        for (i in 0 until minOf(classes.length(), MAX_CLASS)) {
+            val minute = classes.getInt(i)
+            at(alarms, minute, alarm(context, "class_alert", CLASS_CODE + i, minute.toString()))
+        }
         Campus.apply(context, schedule.optJSONObject("geofence"))
     }
 
-    private fun alarm(context: Context, kind: String, code: Int): PendingIntent {
+    private fun alarm(context: Context, kind: String, code: Int, arg: String = ""): PendingIntent {
         val intent = Intent(context, BgReceiver::class.java)
             .setAction(ACTION_ALARM)
             .putExtra(EXTRA_KIND, kind)
+            .putExtra(EXTRA_ARG, arg)
         return PendingIntent.getBroadcast(
             context,
             code,
@@ -368,7 +380,9 @@ object BgSchedule {
 class BgReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == BgSchedule.ACTION_ALARM) {
-            intent.getStringExtra(BgSchedule.EXTRA_KIND)?.let { BgJobs.enqueue(context, it, "") }
+            intent.getStringExtra(BgSchedule.EXTRA_KIND)?.let {
+                BgJobs.enqueue(context, it, intent.getStringExtra(BgSchedule.EXTRA_ARG) ?: "")
+            }
         }
         BgSchedule.apply(context)
     }
@@ -383,23 +397,34 @@ object BgJobs {
         "test_rollcall" to 5,
         "test_daily" to 6,
     )
+    private const val CLASS_JOB_BASE = 10_000 // + minute of the day
 
     /**
-     * Runs `kind` soon, once online (or after two minutes regardless). Null
+     * Runs `kind` soon, once online (or after two minutes regardless; class
+     * alerts at once, as they need no network). Null
      * when scheduled, else why not; never throws (alarm and geofence
      * receivers call this, and an exception there would crash the app).
      */
     fun enqueue(context: Context, kind: String, arg: String): String? {
-        val id = ids[kind] ?: return "unknown job $kind"
+        // Class alerts get a job id per minute, so two alarms Android delivers
+        // together don't replace each other.
+        val id = if (kind == "class_alert") {
+            CLASS_JOB_BASE + (arg.toIntOrNull() ?: return "bad class_alert minute $arg")
+        } else {
+            ids[kind] ?: return "unknown job $kind"
+        }
         val extras = PersistableBundle().apply {
             putString("kind", kind)
             putString("arg", arg)
         }
-        val job = JobInfo.Builder(id, ComponentName(context, BgJobService::class.java))
-            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-            .setOverrideDeadline(2 * 60_000L)
+        val builder = JobInfo.Builder(id, ComponentName(context, BgJobService::class.java))
             .setExtras(extras)
-            .build()
+        val job = if (kind == "class_alert") {
+            // Reads only the saved timetable: run now, online or not.
+            builder.setOverrideDeadline(0)
+        } else {
+            builder.setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setOverrideDeadline(2 * 60_000L)
+        }.build()
         return try {
             val scheduler = context.getSystemService(JobScheduler::class.java) ?: return "no JobScheduler"
             if (scheduler.schedule(job) == JobScheduler.RESULT_SUCCESS) null else "JobScheduler said no"
@@ -500,6 +525,12 @@ object Notices {
         manager.createNotificationChannel(
             NotificationChannel("attendance", "Daily attendance", NotificationManager.IMPORTANCE_DEFAULT),
         )
+        manager.createNotificationChannel(
+            NotificationChannel("classes", "Class alerts", NotificationManager.IMPORTANCE_HIGH),
+        )
+        manager.createNotificationChannel(
+            NotificationChannel("exams", "Exam reminders", NotificationManager.IMPORTANCE_DEFAULT),
+        )
     }
 
     /** Developer tests (src/background/notice.rs `TEST_ID`). */
@@ -568,7 +599,7 @@ object Notices {
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
                 .setPriority(
-                    if (channel == "rollcall") NotificationCompat.PRIORITY_HIGH
+                    if (channel == "rollcall" || channel == "classes") NotificationCompat.PRIORITY_HIGH
                     else NotificationCompat.PRIORITY_DEFAULT,
                 )
                 .setContentIntent(open)
