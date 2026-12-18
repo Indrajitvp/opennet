@@ -14,8 +14,8 @@ pub mod share;
 pub mod student_details;
 pub mod updates;
 
-// Designed features: skeletons (`todo!()` bodies). Lints for unfinished code are
-// relaxed until each feature is implemented; remove the allow then.
+// Features written before the strict lints: `unused` and clippy are relaxed
+// for them. No `todo!()` bodies are left; tighten one module at a time.
 #[allow(unused, clippy::all, clippy::pedantic)]
 pub mod academic_calendar;
 #[allow(unused, clippy::all, clippy::pedantic)]

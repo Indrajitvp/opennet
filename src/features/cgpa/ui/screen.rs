@@ -146,6 +146,8 @@ fn Overview(
 ) -> Element {
     let snapshot = state.snapshot.read().clone();
     let mut expanded = state.expanded_semester;
+    // Before any early return: hooks run in the same order every render.
+    let mut hidden = use_signal(crate::features::cgpa::service::load_hidden);
 
     if is_empty(&snapshot) {
         if refreshing {
@@ -194,8 +196,18 @@ fn Overview(
                     on_action: move |()| on_retry.call(()),
                 }
             }
-            // TODO(home): pass Home's "hide GPA" preference once `HomePrefs` is wired.
-            CgpaHero { snapshot: snapshot.clone(), hidden: false }
+            // Tap the number to hide it (privacy); remembered on this device.
+            div {
+                class: "ui-press",
+                role: "button",
+                "aria-label": if hidden() { "Show your CGPA" } else { "Hide your CGPA" },
+                onclick: move |_| {
+                    let next = !hidden();
+                    hidden.set(next);
+                    crate::features::cgpa::service::save_hidden(next);
+                },
+                CgpaHero { snapshot: snapshot.clone(), hidden: hidden() }
+            }
             ArrearsNotice {
                 arrears: snapshot.open_arrears.clone(),
                 unknown: snapshot.unknown_grades.clone(),

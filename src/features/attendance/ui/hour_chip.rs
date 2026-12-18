@@ -51,6 +51,7 @@ pub fn hour_description(cell: &HourCell) -> String {
     let course = cell.course_name.as_deref().or(cell.course_code.as_deref());
     let status = match (cell.effective, cell.override_kind) {
         (HourStatus::Present, HourOverride::Od) => with_course("On duty", course),
+        (HourStatus::Present, _) if cell.portal_od => with_course("On duty", course),
         (HourStatus::Absent, HourOverride::ManualAbsent) => {
             with_course("Absent (not posted yet)", course)
         }
@@ -82,8 +83,8 @@ fn with_course(status: &str, course: Option<&str>) -> String {
 
 /// Colour by effective status; OD / manual-absent / superseded styles. In
 /// MarkOd / MarkAbsent mode a tap calls overrides::logic::toggle_* and shows a
-/// toast on Rejected; in View mode a tap on an absent opens AbsenceReasonSheet.
-// TODO(attendance overrides): AbsenceReasonSheet on an absent tap in View mode.
+/// toast on Rejected. Reasons for absences are set from the course's
+/// "Absent dates" list (`AbsenceReasonSheet`).
 #[component]
 pub fn HourChip(
     date: LocalDate,
@@ -125,6 +126,7 @@ mod tests {
 
     fn cell(effective: HourStatus, kind: HourOverride, name: Option<&str>) -> HourCell {
         HourCell {
+            portal_od: false,
             period: PeriodNo(3),
             raw: effective,
             effective,

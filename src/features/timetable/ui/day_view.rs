@@ -22,11 +22,15 @@ fn row_text(row: &DayRow, is_now: bool) -> (String, String, Option<String>) {
             faculty,
             note,
             is_lab,
+            edited,
         } => {
             let mut parts = vec![range];
             parts.extend(room.clone());
             parts.extend(faculty.clone());
             parts.extend(note.as_ref().map(|n| format!("note: {n}")));
+            if *edited {
+                parts.push("changed by you".to_string());
+            }
             let value = if is_now {
                 Some("Now".to_string())
             } else {
@@ -60,13 +64,16 @@ fn free_friends(
 }
 
 /// The rows of `day` as list rows. `classes_only` hides free and lunch rows.
-/// With `friends`, free rows say who is free too.
+/// With `friends`, free rows say who is free too. `on_edit` makes rows
+/// tappable: a class row reports its periods (a lab block is two), a free
+/// row only its first hour (the student's own timetable).
 #[component]
 pub fn DayList(
     day: DaySchedule,
     now: LocalDateTime,
     #[props(default)] classes_only: bool,
     #[props(default)] friends: Vec<FriendWeek>,
+    on_edit: Option<EventHandler<(PeriodNo, PeriodNo)>>,
 ) -> Element {
     let rows: Vec<DayRow> = day_rows(&day)
         .into_iter()
@@ -76,6 +83,9 @@ pub fn DayList(
         for row in rows {
             {
                 let is_now = now.date == day.date && row.contains(now.time);
+                let (from, to) = (row.from, row.to);
+                let onclick =
+                    on_edit.map(|h| EventHandler::new(move |_: MouseEvent| h.call((from, to))));
                 if !row.is_class() {
                     let block = FreeBlock {
                         weekday: day.weekday,
@@ -87,7 +97,13 @@ pub fn DayList(
                     };
                     let free_with = free_friends(&day, row.from, row.to, &friends);
                     return rsx! {
-                        FreeCard { key: "{row.from.0}", block, is_now, free_with }
+                        FreeCard {
+                            key: "{row.from.0}",
+                            block,
+                            is_now,
+                            free_with,
+                            onclick: on_edit.map(|h| EventHandler::new(move |()| h.call((from, from)))),
+                        }
                     };
                 }
                 let (title, subtitle, value) = row_text(&row, is_now);
@@ -100,6 +116,8 @@ pub fn DayList(
                         subtitle,
                         value,
                         status_tone: if is_now { Some(Tone::Primary) } else { None },
+                        chevron: false,
+                        onclick,
                     }
                 }
             }
@@ -114,15 +132,18 @@ pub fn DayView(
     day: DaySchedule,
     now: LocalDateTime,
     #[props(default)] friends: Vec<FriendWeek>,
+    on_edit: Option<EventHandler<(PeriodNo, PeriodNo)>>,
+    /// Adds "Change day order" to an empty day.
+    on_day_order: Option<EventHandler<()>>,
 ) -> Element {
     if day.slots.is_empty() {
         return rsx! {
-            NoClassesDay { order: day.order.clone() }
+            NoClassesDay { order: day.order.clone(), on_change: on_day_order }
         };
     }
     rsx! {
         Card { padded: false,
-            DayList { day, now, friends }
+            DayList { day, now, friends, on_edit }
         }
     }
 }
@@ -141,6 +162,7 @@ mod tests {
                 faculty: Some("Faculty A".into()),
                 note: None,
                 is_lab: false,
+                edited: false,
             },
             from: PeriodNo(1),
             to: PeriodNo(1),
@@ -163,6 +185,7 @@ mod tests {
                 faculty: None,
                 note: Some("bring record".into()),
                 is_lab: true,
+                edited: false,
             },
             from: PeriodNo(5),
             to: PeriodNo(6),
@@ -171,6 +194,14 @@ mod tests {
         };
         let (_, s, v) = row_text(&row, false);
         assert_eq!(s, "1:00–3:00 · Lab 2 · note: bring record");
+        let mut edited = row.clone();
+        if let RowKind::Class { edited: e, .. } = &mut edited.kind {
+            *e = true;
+        }
+        assert_eq!(
+            row_text(&edited, false).1,
+            "1:00–3:00 · Lab 2 · note: bring record · changed by you"
+        );
         assert_eq!(v.as_deref(), Some("Lab"));
     }
 }

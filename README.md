@@ -35,12 +35,16 @@ captcha is solved on your phone) and keeps your data on your device.
 
 | Platform | Get it |
 |---|---|
-| **Android** (arm64 phones) | [opennet-android-arm64.apk](https://github.com/Opennet-sastra/opennet/releases/latest/download/opennet-android-arm64.apk) |
+| **Android** (arm64 phones) | [opennet-arm64.apk](https://github.com/Opennet-sastra/opennet/releases/latest/download/opennet-arm64.apk) |
 | **Windows** 10/11 | [opennet-windows-x86_64-setup.exe](https://github.com/Opennet-sastra/opennet/releases/latest/download/opennet-windows-x86_64-setup.exe) |
 | **Linux** (Debian, Ubuntu) | [opennet-linux-amd64.deb](https://github.com/Opennet-sastra/opennet/releases/latest/download/opennet-linux-amd64.deb) |
 
 The app tells you when an update is out. On Android, allow installing from
 your browser or file manager the first time.
+
+**Had opennet 1.0 on Android?** From 1.1 it is a new Android package, so it
+can't update in place. Your old app updates once more to a notice that links
+here: install the new opennet, sign in again, then uninstall the old one.
 
 ## Features
 

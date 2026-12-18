@@ -46,7 +46,9 @@ pub fn StatTile(
                     super::icon::Icon { name, size: 18 }
                 }
             }
-            span { class: "ui-stat__value", style: "color:{colour}", "{value}" }
+            span { class: "ui-stat__value", style: "color:{colour}",
+                crate::ui::motion::CountUp { value: value.clone() }
+            }
             span { class: "ui-stat__label", "{label}" }
             if let Some(h) = &hint {
                 span { class: "ui-stat__hint", "{h}" }

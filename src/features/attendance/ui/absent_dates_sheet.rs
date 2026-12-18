@@ -8,7 +8,8 @@ use crate::features::attendance::logic::course_absences;
 use crate::features::attendance::model::{
     DayRecord, HourCell, HourOverride, HourStatus, LocalDate,
 };
-use crate::features::attendance::overrides::logic::absence_counts;
+use crate::features::attendance::overrides::logic::{absence_counts, reason_text};
+use crate::features::attendance::overrides::model::{AbsenceReason, HourKey};
 use crate::ui::patterns::{StatGrid, StatItem};
 use crate::ui::primitives::{Card, Chip, IconName, ListRow, Sheet, Stack, Text, TextVariant};
 use crate::ui::theme::{Space, Tone};
@@ -34,12 +35,16 @@ pub fn hour_line(cell: &HourCell) -> String {
 /// first, with header counts (absent hours, days, OD hours). `days` is the
 /// hour-wise grid with the student's marks applied. With `on_od`, each hour
 /// the portal marked absent has a "Mark OD" chip; tapping an OD chip undoes it.
+/// With `on_reason`, tapping an absent hour asks why (`reasons` shows the
+/// saved ones under each hour).
 #[component]
 pub fn AbsentDatesSheet(
     course_code: String,
     course_name: String,
     days: Vec<DayRecord>,
+    #[props(default)] reasons: Vec<(HourKey, AbsenceReason)>,
     on_od: Option<EventHandler<(LocalDate, HourCell)>>,
+    on_reason: Option<EventHandler<(LocalDate, HourCell)>>,
     on_close: EventHandler<()>,
 ) -> Element {
     let missed = course_absences(&days, &course_code);
@@ -112,11 +117,22 @@ pub fn AbsentDatesSheet(
                                         }
                                     });
                                 // The chip takes the value's place: say the status under it.
-                                let subtitle = if chip.is_some() {
+                                let mut subtitle = if chip.is_some() {
                                     format!("{} · {status}", hour_line(&cell))
                                 } else {
                                     hour_line(&cell)
                                 };
+                                let key = HourKey { date, period: cell.period };
+                                if let Some((_, r)) = reasons.iter().find(|(k, _)| *k == key) {
+                                    subtitle.push_str(&format!(" · {}", reason_text(r)));
+                                }
+                                // Only real absences get a reason (not OD hours).
+                                let onclick = on_reason
+                                    .filter(|_| cell.effective == HourStatus::Absent)
+                                    .map(|h| {
+                                        let cell = cell.clone();
+                                        EventHandler::new(move |_: MouseEvent| h.call((date, cell.clone())))
+                                    });
                                 rsx! {
                                     ListRow {
                                         key: "{i}",
@@ -126,6 +142,8 @@ pub fn AbsentDatesSheet(
                                         value: status.to_string(),
                                         status_tone: tone,
                                         trailing: chip,
+                                        chevron: false,
+                                        onclick,
                                     }
                                 }
                             }
@@ -134,6 +152,11 @@ pub fn AbsentDatesSheet(
                     if on_od.is_some() {
                         Text { variant: TextVariant::Caption,
                             "Mark OD on hours you were on duty: they count as present in your numbers until the portal catches up."
+                        }
+                    }
+                    if on_reason.is_some() {
+                        Text { variant: TextVariant::Caption,
+                            "Tap an absent hour to note why you missed it. Only you see it."
                         }
                     }
                 }
@@ -150,6 +173,7 @@ mod tests {
 
     fn cell(effective: HourStatus, kind: HourOverride, time: Option<&str>) -> HourCell {
         HourCell {
+            portal_od: false,
             period: PeriodNo(3),
             raw: effective,
             effective,

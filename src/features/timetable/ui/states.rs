@@ -104,7 +104,7 @@ pub fn StaleBanner(error: TimetableError, fetched_at: i64) -> Element {
 
 /// Empty day: holiday, Sunday, unknown Saturday or simply nothing scheduled.
 #[component]
-pub fn NoClassesDay(order: DayOrder) -> Element {
+pub fn NoClassesDay(order: DayOrder, on_change: Option<EventHandler<()>>) -> Element {
     let (title, message) = match &order {
         DayOrder::NoClasses(NoClassReason::Sunday) => ("No classes on Sunday".to_string(), None),
         DayOrder::NoClasses(NoClassReason::Holiday(n))
@@ -131,7 +131,13 @@ pub fn NoClassesDay(order: DayOrder) -> Element {
         ),
     };
     rsx! {
-        EmptyState { icon: IconName::Calendar, title, message }
+        EmptyState {
+            icon: IconName::Calendar,
+            title,
+            message,
+            action_label: on_change.map(|_| "Change day order".to_string()),
+            on_action: on_change,
+        }
     }
 }
 

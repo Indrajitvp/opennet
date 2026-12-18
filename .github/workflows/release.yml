@@ -6,9 +6,11 @@ name: Release
 # Every file is uploaded twice: with the version in its name, and under a name
 # that never changes, so releases/latest/download/<name> always serves the
 # newest build (website download buttons, Share screen, in-app updates):
-#   opennet-android-arm64.apk
+#   opennet-arm64.apk          (Android; package io.github.opennet_sastra.opennet)
 #   opennet-windows-x86_64-setup.exe
 #   opennet-linux-amd64.deb
+# plus opennet-android-arm64.apk: the farewell build for the pre-1.1 Android
+# package (src/farewell.rs), which old installs update into.
 #
 # When it runs:
 # - push to master: only if the `version` in Cargo.toml has no `v<version>` tag
@@ -237,61 +239,72 @@ jobs:
       - name: Install the Dioxus CLI
         run: cargo binstall -y --force "dioxus-cli@$DX_VERSION"
 
-      # Forks (dev builds) get their own package name, so they install next to
-      # the production app instead of clashing with it (Android allows one
-      # app per package; the two are signed with different keys). Production
-      # (Opennet-sastra/opennet) builds keep com.example.Opennet.
-      - name: Dev package name on forks
-        if: github.repository != 'Opennet-sastra/opennet'
+      # Package ids. The app is io.github.opennet_sastra.opennet since 1.1;
+      # the farewell build (src/farewell.rs) keeps the old com.example.Opennet
+      # so installs from before the move update into it. Forks (dev builds)
+      # add ".dev" to both, so they install next to the production apps
+      # (Android allows one app per package; the two are signed differently).
+      - name: Package ids
+        id: pkg
+        shell: bash
         run: |
           set -euo pipefail
-          sed -i 's/^identifier = "com\.example\.Opennet"$/identifier = "com.example.Opennet.dev"/' Dioxus.toml
-          sed -i 's/^typealias BuildConfig = com\.example\.Opennet\.BuildConfig$/typealias BuildConfig = com.example.Opennet.dev.BuildConfig/' android/MainActivity.kt
-          grep -q 'identifier = "com.example.Opennet.dev"' Dioxus.toml
-          grep -q 'com.example.Opennet.dev.BuildConfig' android/MainActivity.kt
-          echo "Building with package com.example.Opennet.dev"
+          app=io.github.opennet_sastra.opennet
+          old=com.example.Opennet
+          if [ "$GITHUB_REPOSITORY" != "Opennet-sastra/opennet" ]; then
+            app="$app.dev"; old="$old.dev"
+          fi
+          echo "app=$app" >> "$GITHUB_OUTPUT"
+          echo "old=$old" >> "$GITHUB_OUTPUT"
+          echo "Packages: app $app, farewell $old"
+
+      # Points Dioxus.toml's [android] identifier and MainActivity's
+      # BuildConfig at $1 (they must match: dx generates BuildConfig there).
+      - name: Package switcher
+        shell: bash
+        run: |
+          cat > /tmp/set-package.sh <<'SH'
+          set -euo pipefail
+          pkg="$1"
+          sed -i -E '/^\[android\]$/,/^\[/ s/^identifier = ".*"$/identifier = "'"$pkg"'"/' Dioxus.toml
+          sed -i -E 's/^typealias BuildConfig = .*\.BuildConfig$/typealias BuildConfig = '"$pkg"'.BuildConfig/' android/MainActivity.kt
+          grep -q "^identifier = \"$pkg\"$" Dioxus.toml
+          grep -q "^typealias BuildConfig = $pkg.BuildConfig$" android/MainActivity.kt
+          grep -q '^identifier = "io.github.opennet-sastra.opennet"$' Dioxus.toml # desktop id untouched
+          echo "Building with package $pkg"
+          SH
 
       - name: Build
-        run: dx build --android --release --target aarch64-linux-android
+        run: |
+          bash /tmp/set-package.sh "${{ steps.pkg.outputs.app }}"
+          dx build --android --release --target aarch64-linux-android
 
       # dx's own APK is a Gradle debug build with the Dioxus template icon and
       # versionCode 1; tools/android-release.sh rebuilds it as a real release.
-      - name: Release APK (our icons, versionCode, R8)
-        run: tools/android-release.sh "dist/opennet-${{ needs.plan.outputs.tag }}-android-arm64.apk"
-
-      - name: Sign and check
+      # The same file is also saved under a name that never changes, so
+      # releases/latest/download/opennet-arm64.apk always serves the newest
+      # build (Share screen QR code, website, in-app updates).
+      - name: Release APK (our icons, versionCode, R8), signed
         run: |
           set -euo pipefail
-          out="dist/opennet-${{ needs.plan.outputs.tag }}-android-arm64.apk"
-          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > /tmp/release.jks
-            "$tools/apksigner" sign --ks /tmp/release.jks --ks-pass env:KEYSTORE_PASSWORD \
-              --ks-key-alias "$KEY_ALIAS" --key-pass env:KEY_PASSWORD "$out"
-            rm -f /tmp/release.jks
-          else
-            # A throwaway key, made on this runner.
-            if [ ! -f "$HOME/.android/debug.keystore" ]; then
-              mkdir -p "$HOME/.android"
-              keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android \
-                -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
-            fi
-            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set: the APK is signed with this runner's throwaway debug key, so phones must uninstall the previous version before installing this one. See docs/releasing.md."
-            "$tools/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android \
-              --ks-key-alias androiddebugkey --key-pass pass:android "$out"
-          fi
-          "$tools/apksigner" verify --print-certs "$out" | head -3
-          "$tools/aapt2" dump badging "$out" > /tmp/badging.txt
-          head -1 /tmp/badging.txt
-          grep -E "^(application-label|application-icon-160):" /tmp/badging.txt || true
-          if grep -q "^application-debuggable" /tmp/badging.txt; then
-            echo "::error::The APK is debuggable"; exit 1
-          fi
-          # Same APK under a name that never changes, so
-          # releases/latest/download/opennet-android-arm64.apk always serves the
-          # newest build (Share screen QR code, website, in-app updates).
-          cp "$out" dist/opennet-android-arm64.apk
+          out="dist/opennet-${{ needs.plan.outputs.tag }}-arm64.apk"
+          tools/android-release.sh "$out"
+          tools/android-sign.sh "$out"
+          cp "$out" dist/opennet-arm64.apk
+
+      # The old package's last update: one "opennet moved" screen, alarms and
+      # geofence cleared. Uploaded under the old stable name, which is what
+      # the in-app updater of every pre-1.1 install downloads.
+      - name: Farewell APK (old package)
+        run: |
+          set -euo pipefail
+          bash /tmp/set-package.sh "${{ steps.pkg.outputs.old }}"
+          dx build --android --release --target aarch64-linux-android --features farewell
+          tools/android-release.sh dist/opennet-farewell.apk
+          tools/android-sign.sh dist/opennet-farewell.apk
+          grep -q "package: name='${{ steps.pkg.outputs.old }}'" /tmp/badging.txt
+          mv dist/opennet-farewell.apk dist/opennet-android-arm64.apk
+          git checkout -- Dioxus.toml android/MainActivity.kt
           ls -lh dist/*.apk
 
       - uses: actions/upload-artifact@v4
@@ -331,8 +344,10 @@ jobs:
             ## Downloads
             | Platform | File |
             |---|---|
-            | Android (arm64 phones) | `opennet-android-arm64.apk` |
+            | Android (arm64 phones) | `opennet-arm64.apk` |
             | Windows 10/11 (x64) | `opennet-windows-x86_64-setup.exe`: installer (Start menu entry, uninstaller, no admin needed) |
             | Linux (Debian, Ubuntu, Mint; x86_64) | `opennet-linux-amd64.deb`: `sudo apt install ./opennet-linux-amd64.deb` |
 
             Each file is also attached with the version in its name. `SHA256SUMS.txt` lists the checksums.
+
+            `opennet-android-arm64.apk` is not this app: it is the last update of the pre-1.1 Android package, which tells those installs to switch to `opennet-arm64.apk`.

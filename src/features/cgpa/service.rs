@@ -169,6 +169,32 @@ fn decode(text: &str) -> Option<Draft> {
         .map(Draft::from)
 }
 
+/// Marker file: the CGPA number is hidden (privacy, e.g. showing the phone).
+const HIDDEN_FILE: &str = "cgpa-hidden";
+
+/// Whether the student chose to hide the CGPA number.
+pub fn load_hidden() -> bool {
+    crate::ui::theme::prefs::data_dir().is_some_and(|dir| dir.join(HIDDEN_FILE).exists())
+}
+
+/// Remembers the hide choice.
+pub fn save_hidden(hidden: bool) {
+    let Some(dir) = crate::ui::theme::prefs::data_dir() else {
+        return;
+    };
+    let path = dir.join(HIDDEN_FILE);
+    let result = if hidden {
+        std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, b"1"))
+    } else if path.exists() {
+        std::fs::remove_file(&path)
+    } else {
+        Ok(())
+    };
+    if let Err(e) = result {
+        log::warn!("cgpa: could not save the hide choice: {e}");
+    }
+}
+
 /// Load the calculator draft (rows + planner inputs) from local app storage.
 pub fn load_draft() -> Option<Draft> {
     let dir = crate::ui::theme::prefs::data_dir()?;

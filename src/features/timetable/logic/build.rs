@@ -1,10 +1,10 @@
-//! Schedule pipeline: infer lab pairs -> lab prefs -> overrides ->
-//! resolve each day -> week. Plus lab setup detection.
+//! Schedule pipeline: slot overrides -> split-batch pick -> resolve each
+//! day -> week. Plus lab setup detection.
 
 use crate::features::timetable::model::{
     BellSchedule, CalendarDay, ClassInfo, Course, DayOrder, DaySchedule, LabChoice,
     LabDayPreference, LocalDate, PeriodNo, RawEntry, ResolvedSlot, SlotKind, SlotOverride,
-    SlotSource, Timetable, UserEdits, WeekSchedule, Weekday, TEACHING_DAYS,
+    SlotOverrideKind, SlotSource, Timetable, UserEdits, WeekSchedule, Weekday, TEACHING_DAYS,
 };
 
 use super::dates::{add_days, day_order_for, weekday_of};
@@ -14,37 +14,26 @@ fn bell_has(bell: &BellSchedule, p: PeriodNo) -> bool {
     bell.periods.iter().any(|s| s.no == p)
 }
 
-/// Adds the missing partner hour for labs listed in only one period of
-/// their block, unless the partner holds a non-lab class or a user override.
-pub fn infer_lab_partners(
-    bell: &BellSchedule,
-    entries: &[RawEntry],
-    courses: &[Course],
-    overrides: &[SlotOverride],
-) -> Vec<RawEntry> {
-    todo!()
-}
-
-/// Applies lab day preferences: keeps the lab only on the preferred day
-/// (moving its block there if needed) and removes it from other days.
-/// Skips a preference when the target slots hold a non-lab class or a lab
-/// that is unconfigured / prefers the same day.
-pub fn apply_lab_preferences(
-    bell: &BellSchedule,
-    entries: Vec<RawEntry>,
-    courses: &[Course],
-    prefs: &[LabDayPreference],
-) -> Vec<RawEntry> {
-    todo!()
-}
-
-/// Applies weekly slot overrides last (they always win).
+/// Applies the student's weekly slot overrides (they always win): the
+/// slot's portal entries are replaced by the chosen course, or removed for
+/// "Free".
 pub fn apply_slot_overrides(
-    entries: Vec<RawEntry>,
-    courses: &[Course],
+    mut entries: Vec<RawEntry>,
     overrides: &[SlotOverride],
 ) -> Vec<RawEntry> {
-    todo!()
+    for o in overrides {
+        entries.retain(|e| !(e.day == o.day && e.period == o.period));
+        if let SlotOverrideKind::Course { code } = &o.kind {
+            entries.push(RawEntry {
+                day: o.day,
+                period: o.period,
+                subject_raw: code.clone(),
+                room: None,
+                faculty: None,
+            });
+        }
+    }
+    entries
 }
 
 /// Lunch period for a day given which periods hold classes *after* all
@@ -56,9 +45,9 @@ pub fn lunch_period(bell: &BellSchedule, occupied: &[PeriodNo]) -> Option<Period
         .find(|c| !occupied.contains(c))
 }
 
-/// Resolves one weekday's slots from fully processed entries: picks one
-/// entry per slot (preferring resolvable courses, then the preferred lab),
-/// merges per-slot room/faculty over course defaults, marks lunch/free,
+/// Resolves one weekday's slots: applies the student's slot overrides, picks
+/// one entry per slot (preferring resolvable courses, then the preferred
+/// lab), merges per-slot room/faculty over course defaults, marks lunch/free,
 /// attaches notes and colours, then trims to first..=last occupied slot.
 pub fn resolve_day(
     bell: &BellSchedule,
@@ -67,7 +56,14 @@ pub fn resolve_day(
     courses: &[Course],
     edits: &UserEdits,
 ) -> Vec<ResolvedSlot> {
-    let _ = order_day;
+    let overridden = apply_slot_overrides(entries.to_vec(), &edits.slot_overrides);
+    let entries = overridden.as_slice();
+    let is_override = |p: PeriodNo| {
+        edits
+            .slot_overrides
+            .iter()
+            .any(|o| o.day == order_day && o.period == p)
+    };
     let resolve = |raw: &str| -> Option<Course> {
         if is_placeholder_subject(raw) {
             return None;
@@ -108,7 +104,11 @@ pub fn resolve_day(
                 is_lab,
                 note: edits.course_notes.get(&course.code).cloned(),
                 color_index: course_color_index(&course.code),
-                source: SlotSource::Portal,
+                source: if is_override(p.no) {
+                    SlotSource::UserOverride
+                } else {
+                    SlotSource::Portal
+                },
                 course,
             },
         ));
@@ -143,8 +143,7 @@ pub fn build_week(
     calendar: &[CalendarDay],
     week_start: LocalDate,
 ) -> WeekSchedule {
-    // Pipeline stages not built yet (lab pair inference, lab day preferences
-    // and slot overrides) are skipped: the portal grid is shown as is.
+    // Split-batch labs and slot overrides are applied per day in `resolve_day`.
     let days = TEACHING_DAYS
         .iter()
         .enumerate()
@@ -281,6 +280,67 @@ mod tests {
             ],
             fetched_at: 0,
         }
+    }
+
+    #[test]
+    fn slot_overrides_replace_and_free_slots() {
+        let t = tt();
+        let edits = UserEdits {
+            slot_overrides: vec![
+                SlotOverride {
+                    day: Weekday::Thu,
+                    period: PeriodNo(2),
+                    kind: SlotOverrideKind::Course { code: "OS1".into() },
+                },
+                SlotOverride {
+                    day: Weekday::Thu,
+                    period: PeriodNo(6),
+                    kind: SlotOverrideKind::Free,
+                },
+            ],
+            ..UserEdits::default()
+        };
+        let slots = resolve_day(
+            &BellSchedule::standard(),
+            Weekday::Thu,
+            &t.entries,
+            &t.courses,
+            &edits,
+        );
+        let class_at = |p: u8| {
+            slots
+                .iter()
+                .find(|s| s.period.no == PeriodNo(p))
+                .and_then(|s| match &s.kind {
+                    SlotKind::Class(c) => Some((c.course.code.clone(), c.source.clone())),
+                    _ => None,
+                })
+        };
+        assert_eq!(class_at(2), Some(("OS1".into(), SlotSource::UserOverride)));
+        assert_eq!(class_at(1), Some(("DB1".into(), SlotSource::Portal)));
+        // P6 is free now, so the day ends with the lab at P4.
+        assert_eq!(slots.last().unwrap().period.no, PeriodNo(4));
+        // Another weekday is untouched.
+        let tue = resolve_day(
+            &BellSchedule::standard(),
+            Weekday::Tue,
+            &t.entries,
+            &t.courses,
+            &edits,
+        );
+        assert_eq!(tue.len(), 2);
+    }
+
+    #[test]
+    fn notes_are_one_line_and_capped() {
+        use super::super::resolve::sanitize_note;
+        assert_eq!(sanitize_note("  cabin\n 204  "), Some("cabin 204".into()));
+        assert_eq!(sanitize_note("   "), None);
+        let long = "x".repeat(500);
+        assert_eq!(
+            sanitize_note(&long).unwrap().chars().count(),
+            super::super::COURSE_NOTE_MAX_LEN
+        );
     }
 
     #[test]

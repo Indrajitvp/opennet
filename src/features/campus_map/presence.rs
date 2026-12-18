@@ -48,7 +48,8 @@ impl PresenceError {
         match self {
             Self::NotConfigured => "This build has no Supabase project.".to_owned(),
             Self::SignedOut => "Sign in to see your friends.".to_owned(),
-            Self::Network(m) => format!("Could not reach the server ({m}). Check your connection."),
+            // The detail (a URL and a transport error) goes to the log, not the screen.
+            Self::Network(_) => "Could not reach the server. Check your connection.".to_owned(),
             Self::Server(m) => format!("Server error: {m}"),
             Self::Refused { hint, message } => match hint.as_str() {
                 "invite_limit" => "You already have 5 open invite codes. Use one first.".to_owned(),
@@ -156,34 +157,68 @@ fn error_from(status: reqwest::StatusCode, body: &str) -> PresenceError {
 /// Sends a request built from the session and returns the response body.
 async fn send(
     account: AccountState,
+    retry: Retry,
     build: impl FnOnce(&SupabaseConfig, &Session) -> reqwest::RequestBuilder,
 ) -> Result<String, PresenceError> {
     let (cfg, s) = session(account).await?;
-    send_with(&cfg, &s, build).await
+    send_with(&cfg, &s, retry, build).await
+}
+
+/// Whether a call may be sent twice.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Retry {
+    /// A read, or a write that lands the same way twice.
+    Safe,
+    /// Redeeming or creating a code: a repeat could act twice.
+    Never,
 }
 
 /// [`send`] with an explicit session (the background job has no app state).
 async fn send_with(
     cfg: &SupabaseConfig,
     s: &Session,
+    retry: Retry,
     build: impl FnOnce(&SupabaseConfig, &Session) -> reqwest::RequestBuilder,
 ) -> Result<String, PresenceError> {
-    let response = build(cfg, s)
+    let request = build(cfg, s)
         .header("apikey", &cfg.anon_key)
-        .bearer_auth(&s.access_token)
-        .send()
-        .await
-        .map_err(|e| PresenceError::Network(e.to_string()))?;
+        .bearer_auth(&s.access_token);
+    // One retry when the request never got through: a pooled connection the
+    // network had silently dropped fails like this, and a fresh one works.
+    let again = (retry == Retry::Safe)
+        .then(|| request.try_clone())
+        .flatten();
+    let response = match request.send().await {
+        Ok(r) => r,
+        Err(e) if is_dead_connection(&e) && again.is_some() => {
+            log::info!("presence: retrying after {e}");
+            again
+                .expect("checked")
+                .send()
+                .await
+                .map_err(network_error)?
+        }
+        Err(e) => return Err(network_error(e)),
+    };
     let status = response.status();
-    let body = response
-        .text()
-        .await
-        .map_err(|e| PresenceError::Network(e.to_string()))?;
+    let body = response.text().await.map_err(network_error)?;
     if status.is_success() {
         Ok(body)
     } else {
         Err(error_from(status, &body))
     }
+}
+
+/// A request that failed before any answer came back (not a timeout: the
+/// server may have acted on a slow one).
+fn is_dead_connection(e: &reqwest::Error) -> bool {
+    (e.is_connect() || e.is_request()) && !e.is_timeout()
+}
+
+#[allow(clippy::needless_pass_by_value)] // used as `map_err(network_error)`
+fn network_error(e: reqwest::Error) -> PresenceError {
+    log::warn!("presence: {e}");
+    PresenceError::Network(e.to_string())
 }
 
 /// Calls an RPC and returns the response body.
@@ -192,7 +227,11 @@ async fn rpc(
     name: &str,
     args: serde_json::Value,
 ) -> Result<String, PresenceError> {
-    send(account, |cfg, _| {
+    let retry = match name {
+        "friends_presence" | "set_my_zone" | "remove_friend" => Retry::Safe,
+        _ => Retry::Never,
+    };
+    send(account, retry, |cfg, _| {
         http()
             .post(format!("{}/rest/v1/rpc/{name}", cfg.url))
             .json(&args)
@@ -229,7 +268,7 @@ pub async fn set_my_zone_stored(zone: Option<&str>) -> Result<(), PresenceError>
         TokenError::Rejected(_) => PresenceError::SignedOut,
         TokenError::Unreachable(m) => PresenceError::Network(m),
     })?;
-    send_with(&cfg, &s, |cfg, _| {
+    send_with(&cfg, &s, Retry::Safe, |cfg, _| {
         http()
             .post(format!("{}/rest/v1/rpc/set_my_zone", cfg.url))
             .json(&serde_json::json!({ "p_zone": zone }))
@@ -306,7 +345,7 @@ pub async fn remove_friend(account: AccountState, friend_id: &str) -> Result<(),
 /// Ghost mode off (`true`) or on (`false`). Turning sharing off also makes
 /// the server forget your current zone.
 pub async fn set_sharing(account: AccountState, sharing: bool) -> Result<(), PresenceError> {
-    send(account, |cfg, s| {
+    send(account, Retry::Safe, |cfg, s| {
         http()
             .patch(format!("{}/rest/v1/profiles", cfg.url))
             .query(&[("id", format!("eq.{}", s.user.id))])

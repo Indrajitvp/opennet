@@ -237,11 +237,27 @@ window.opennetMap = (() => {
 
   // CSS for the DOM bits (friend avatars, attribution), driven by the --c-* vars.
   const CSS = `
-.onm-friend{position:relative;width:28px;height:28px;border-radius:50%;box-sizing:border-box;
-  background:var(--c-primary);color:var(--c-on-primary);border:2px solid var(--c-surface);
-  box-shadow:0 2px 6px rgba(0,0,0,.28);display:flex;align-items:center;justify-content:center;
-  font:600 12px/1 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;cursor:pointer;user-select:none;-webkit-user-select:none}
-.onm-friend.onm-more{background:var(--c-surface);color:var(--c-text);border-color:var(--c-primary);font-size:11px}
+.onm-bub{cursor:pointer;user-select:none;-webkit-user-select:none;
+  font-family:Urbanist,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+/* MapLibre moves the marker element with transform: animate the inside only. */
+.onm-in{display:flex;flex-direction:column;align-items:center;animation:onm-pop .45s cubic-bezier(.05,.7,.1,1) both}
+.onm-card{position:relative;display:flex;align-items:center;gap:6px;max-width:180px;padding:4px 10px 4px 4px;border-radius:14px;
+  background:var(--c-surface);color:var(--c-text);box-shadow:0 8px 18px -8px rgba(0,0,0,.5),0 0 0 1px var(--c-border)}
+.onm-card::after{content:"";position:absolute;left:50%;bottom:-4px;width:9px;height:9px;margin-left:-4.5px;
+  background:var(--c-surface);transform:rotate(45deg);border-radius:2px;box-shadow:1px 1px 0 0 var(--c-border)}
+.onm-avs{display:flex;flex:none}
+.onm-av{width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;
+  font-weight:800;font-size:11px;border:2px solid var(--c-surface);box-sizing:border-box}
+.onm-av+.onm-av{margin-left:-9px}
+.onm-txt{min-width:0;line-height:1.2}
+.onm-txt b{display:block;font-size:11.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.onm-sub{display:flex;font-size:10px;color:var(--c-text-muted);white-space:nowrap}
+.onm-sub i{font-style:normal;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.onm-sub em{font-style:normal;flex:none}
+.onm-dot{width:8px;height:8px;margin-top:7px;border-radius:50%;border:2px solid var(--c-surface);box-shadow:0 1px 4px rgba(0,0,0,.35)}
+.onm-bub:active .onm-card{transform:scale(.97)}
+@keyframes onm-pop{from{opacity:0;transform:translateY(8px) scale(.92)}}
+@media (prefers-reduced-motion:reduce){.onm-in{animation:none}}
 .maplibregl-ctrl-attrib.maplibregl-compact{background:var(--c-surface);color:var(--c-text-muted);border-radius:12px;
   margin:0 0 8px 8px;box-shadow:0 1px 4px rgba(0,0,0,.18);min-height:24px}
 .maplibregl-ctrl-attrib.maplibregl-compact-show{padding:2px 28px 2px 8px}
@@ -266,6 +282,9 @@ window.opennetMap = (() => {
   const ROAD_M = { major: 12, minor: 6, track: 4, path: 2.5, bridge: 3.5 };
   const px = (m, z, minPx) => Math.max(minPx, (m / MPP15) * 2 ** (z - 15));
   // Per-class metre width; zoom stays the outermost expression (MapLibre rule).
+  // A ground offset of (east, south) metres, in screen pixels at every zoom.
+  const shadowBy = (e, s) => ["interpolate", ["exponential", 2], ["zoom"],
+    15, ["literal", [px(e, 15, 0), px(s, 15, 0)]], 22, ["literal", [px(e, 22, 0), px(s, 22, 0)]]];
   const metresBy = (extra = 0, minPx = 0.8) => {
     const at = (z) => ["match", ["get", "class"],
       ...Object.entries(ROAD_M).flatMap(([c, m]) => [c, px(m + extra, z, minPx)]), px(5 + extra, z, minPx)];
@@ -375,8 +394,6 @@ window.opennetMap = (() => {
       "stage", a.courtAlt,
       "column", t.dark ? mix(t.surface, t.text, 0.45) : mix(t.border, t.text, 0.3),
       mix(t.surface_alt, t.bg, 0.35)];
-    const poiColor = ["match", ["get", "class"],
-      "food", t.primary, "gate", t.text, "money", t.text_secondary, t.text_muted];
     const roadColor = (cls, major, path, track, other) => ["match", ["get", "class"], "major", major, "track", track, "path", path, other];
     return {
       bg: { "background-color": t.land },
@@ -385,10 +402,9 @@ window.opennetMap = (() => {
       "campus-edge": { "line-color": t.wall, "line-width": ["interpolate", ["exponential", 2], ["zoom"], 15, px(0.6, 15, 1.6), 22, px(0.6, 22, 1.6)] },
       "road-centre": { "line-color": "#ffffff", "line-opacity": t.dark ? 0.55 : 0.85, "line-dasharray": [3, 3],
                        "line-width": ["interpolate", ["exponential", 2], ["zoom"], 15, 0.5, 22, px(0.15, 22, 0.5)] },
-      // The main gate: a bold bar across the entrance and a big pin.
+      // The main gate: a bold bar across the entrance (no pin: a primary
+      // dot there read as someone's location).
       "gate-bar": { "line-color": t.primary, "line-width": ["interpolate", ["exponential", 2], ["zoom"], 15, px(2, 15, 3), 22, px(2, 22, 3)] },
-      "main-gate": { "circle-color": t.primary, "circle-radius": zw(6, 10), "circle-stroke-color": t.dark ? t.on_primary : t.surface,
-                     "circle-stroke-width": 3 },
       "area-other": { "fill-color": t.areaOther, "fill-outline-color": t.border },
       "area-trees-shadow": { "fill-color": a.treeShadow, "fill-opacity": a.treeShadowOp, "fill-translate": [2, 3] },
       "area-paved": { "fill-color": t.paved, "fill-outline-color": t.border },
@@ -414,6 +430,12 @@ window.opennetMap = (() => {
       "roof-ribs": { "fill-extrusion-color": t.dark ? mix(t.surface, t.text, 0.5) : mix(t.border, t.text, 0.25),
                      "fill-extrusion-base": ["coalesce", ["get", "base"], 6], "fill-extrusion-height": ["coalesce", ["get", "height"], 6.5],
                      "fill-extrusion-opacity": 0.95 },
+      // Ground shadows, sun in the north-west: a near, darker one and a far,
+      // fainter one so the edge looks soft. Offsets are metres on the ground.
+      "building-shadow-far": { "fill-color": t.dark ? "#000000" : mix(t.text, "#000000", 0.4),
+                               "fill-opacity": t.dark ? 0.22 : 0.08, "fill-translate": shadowBy(3, 4), "fill-antialias": false },
+      "building-shadow": { "fill-color": t.dark ? "#000000" : mix(t.text, "#000000", 0.4),
+                           "fill-opacity": t.dark ? 0.3 : 0.12, "fill-translate": shadowBy(1.2, 1.6), "fill-antialias": false },
       "building-outline": { "line-color": t.border, "line-width": 0.8, "line-opacity": t.dark ? 0.9 : 0.8 },
       "highlight-fill": { "fill-color": t.primary, "fill-opacity": 0.28 },
       highlight: { "fill-extrusion-color": mix(t.surface_alt, t.primary, 0.7),
@@ -425,7 +447,6 @@ window.opennetMap = (() => {
                   "circle-pitch-alignment": "map" },
       me: { "circle-color": t.primary, "circle-radius": 7.5, "circle-stroke-color": t.dark ? t.on_primary : t.surface,
             "circle-stroke-width": 2.5 },
-      poi: { "circle-color": poiColor, "circle-radius": zw(3, 6.5), "circle-stroke-color": t.surface, "circle-stroke-width": 1.5 },
       "road-labels": { "text-color": t.text_muted, "text-halo-color": t.halo, "text-halo-width": 1.2 },
       "labels-major": { "text-color": ["match", ["get", "kind"], "building", t.text, t.text_secondary],
                         "text-halo-color": t.halo, "text-halo-width": 1.6 },
@@ -447,7 +468,7 @@ window.opennetMap = (() => {
       "text-max-width": 7,
       "text-padding": 6,
       "text-variable-anchor": ["center", "top", "bottom", "left", "right"],
-      "text-radial-offset": ["case", ["==", ["get", "kind"], "poi"], 0.8, 0],
+      "text-radial-offset": 0,
       // Lower wins: places marked important in the map data, then food buildings,
       // other buildings, food pins, areas, other pins.
       "symbol-sort-key": ["case", ["to-boolean", ["get", "important"]], -1,
@@ -457,6 +478,9 @@ window.opennetMap = (() => {
     };
     return {
       version: 8,
+      // Sun in the north-west, fixed to the map like the ground shadows, so
+      // the lit walls and the shadows agree as the map turns.
+      light: { anchor: "map", position: [1.15, 315, 40], intensity: 0.45, color: "#ffffff" },
       glyphs: "onm://fonts/{fontstack}/{range}.pbf",
       sources: {
         campus: { type: "geojson", data: geo, attribution: geo.attribution },
@@ -513,6 +537,10 @@ window.opennetMap = (() => {
               16.5, ["*", ["get", "s"], 0.3], 20, ["*", ["get", "s"], 2.6]],
           },
           paint: P.trees },
+        { id: "building-shadow-far", type: "fill", source: "campus", filter: isBuilding,
+          paint: P["building-shadow-far"] },
+        { id: "building-shadow", type: "fill", source: "campus", filter: isBuilding,
+          paint: P["building-shadow"] },
         { id: "building-outline", type: "line", source: "campus", filter: isBuilding, paint: P["building-outline"] },
         { id: "buildings", type: "fill-extrusion", source: "campus", filter: isBuilding, paint: P.buildings },
         { id: "roof-ribs", type: "fill-extrusion", source: "campus", minzoom: 16.5,
@@ -526,9 +554,6 @@ window.opennetMap = (() => {
         { id: "me-acc", type: "circle", source: "me", paint: P["me-acc"] },
         { id: "me", type: "circle", source: "me", paint: P.me },
         { id: "gate-bar", type: "line", source: "campus", filter: roadIs("gatebar"), layout: { "line-cap": "round" }, paint: P["gate-bar"] },
-        { id: "poi", type: "circle", source: "campus", minzoom: 15,
-          filter: ["all", ["==", ["get", "kind"], "poi"], ["!", ["to-boolean", ["get", "main_gate"]]]], paint: P.poi },
-        { id: "main-gate", type: "circle", source: "campus", filter: ["to-boolean", ["get", "main_gate"]], paint: P["main-gate"] },
         { id: "road-labels", type: "symbol", source: "campus", minzoom: 16.5,
           filter: ["all", ["==", ["get", "kind"], "road"], ["!=", ["get", "name"], ""]],
           layout: { "symbol-placement": "line", "text-field": ["get", "name"], "text-font": [FONT], "text-size": 11 },
@@ -766,6 +791,13 @@ window.opennetMap = (() => {
     else map.easeTo({ center: centroids[id], zoom: 18.5, duration: dur(800) });
   }
 
+  // A friend's shared spot (a 10 m grid spot): ease the camera there.
+  function flyToPoint(lat, lon) {
+    if (!map || !Number.isFinite(lat) || !Number.isFinite(lon)) return;
+    highlight("");
+    map.easeTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), 18.5), duration: dur(800) });
+  }
+
   // Campus camera: the boundary centred in the card, 16 px padding, tilt included.
   // It is measured by projecting the boundary corners (the tilt and perspective make a
   // plain cameraForBounds leave empty bands). On a card narrower than the campus is
@@ -808,41 +840,87 @@ window.opennetMap = (() => {
     if (map && campusBounds) map.easeTo({ ...homeCamera(), duration: dur(600) });
   }
 
-  // friends: [{name, zone, ago?}] where zone is a zone id from campus.geojson.
-  // Round avatars at the zone's label point; up to 3 per zone, then a "+N" bubble.
+  // friends: [{name, key, lat?, lon?, zone?, label?, ago?}]. A grid spot comes
+  // with lat/lon (its centre) and a label ("near LTC"); an older zone share
+  // with `zone`, drawn at the zone's label point. One bubble card per spot,
+  // its tail and dot on it: initial, name and "Place · 2 min ago"; friends
+  // on the same spot share one card (overlapping avatars, "Surya, Arjun +1").
   function setFriends(friends) {
     lastFriends = Array.isArray(friends) ? friends : [];
     renderFriends();
+  }
+
+  // A stable colour per name, so a friend keeps theirs between polls.
+  const FRIEND_COLORS = ["#2F7DE1", "#E2683A", "#9B4DCA", "#1F9E8F", "#D94A7A", "#B7791F"];
+  function friendColor(name) {
+    let h = 0x811c9dc5;
+    for (const ch of String(name || "")) h = Math.imul(h ^ ch.codePointAt(0), 0x01000193) >>> 0;
+    return FRIEND_COLORS[h % FRIEND_COLORS.length];
+  }
+  function initialOf(name) {
+    return ([...String(name || "?").trim()][0] || "?").toUpperCase();
+  }
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text; // names come from other people: text only
+    return e;
   }
 
   function renderFriends() {
     for (const m of friendMarkers) m.remove();
     friendMarkers = [];
     if (!map) return;
-    const byZone = {};
-    for (const f of lastFriends) if (centroids[f.zone]) (byZone[f.zone] = byZone[f.zone] || []).push(f);
-    const STEP = 20; // avatars are 28 px: overlap a little
-    for (const [zone, list] of Object.entries(byZone)) {
-      const shown = list.slice(0, 3).map((f) => ({
-        text: ([...String(f.name || "?").trim()][0] || "?").toUpperCase(),
-        title: f.ago ? `${f.name} · ${f.ago}` : f.name, more: false,
-      }));
-      if (list.length > 3) shown.push({ text: `+${list.length - 3}`, title: list.slice(3).map((f) => f.name).join(", "), more: true });
-      shown.forEach((s, i) => {
-        const el = document.createElement("div");
-        el.className = "onm-friend" + (s.more ? " onm-more" : "");
-        el.textContent = s.text;
-        el.title = s.title;
-        el.addEventListener("click", (ev) => {
-          if (source === "sim") return;
-          ev.stopPropagation();
-          highlight(zone);
-          send({ kind: "select", id: zone, name: (zoneInfo[zone] && zoneInfo[zone].name) || null });
-        });
-        const x = (i - (shown.length - 1) / 2) * STEP;
-        friendMarkers.push(new maplibregl.Marker({ element: el, offset: [x, -20] }).setLngLat(centroids[zone]).addTo(map));
-      });
+    const at = (f) => (Number.isFinite(f.lat) && Number.isFinite(f.lon) ? [f.lon, f.lat] : centroids[f.zone]);
+    const byKey = {};
+    for (const f of lastFriends) {
+      if (!at(f)) continue;
+      const key = f.key || f.zone;
+      (byKey[key] = byKey[key] || []).push(f);
     }
+    Object.values(byKey).forEach((list, k) => {
+      const zone = list[0].zone || null;
+      const place = list[0].label || (zone && zoneInfo[zone] && zoneInfo[zone].name) || "";
+      const root = el("div", "onm-bub");
+      const inner = el("div", "onm-in");
+      inner.style.animationDelay = `${k * 70}ms`;
+      const card = el("div", "onm-card");
+      const avs = el("div", "onm-avs");
+      for (const f of list.slice(0, 3)) {
+        const a = el("span", "onm-av", initialOf(f.name));
+        a.style.background = friendColor(f.name);
+        avs.append(a);
+      }
+      const txt = el("div", "onm-txt");
+      const first = (n) => String(n || "?").trim().split(/\s+/)[0];
+      const names = list.length === 1
+        ? String(list[0].name || "?")
+        : list.slice(0, 2).map((f) => first(f.name)).join(", ") + (list.length > 2 ? ` +${list.length - 2}` : "");
+      // "2 min ago" -> "2 min": the bubble is small; the list says it in full.
+      const ago = (list.map((f) => f.ago).find(Boolean) || "").replace(/ ago$/, "").replace(/^just now$/, "now");
+      // The place may shorten; the time always shows.
+      const sub = el("span", "onm-sub");
+      sub.append(el("i", "", place));
+      if (ago) sub.append(el("em", "", `${place ? "\u00a0·\u00a0" : ""}${ago}`));
+      txt.append(el("b", "", names), sub);
+      card.append(avs, txt);
+      const dot = el("span", "onm-dot");
+      dot.style.background = friendColor(list[0].name);
+      inner.append(card, dot);
+      root.append(inner);
+      root.title = list.map((f) => (f.ago ? `${f.name} · ${f.ago}` : f.name)).join("\n");
+      root.addEventListener("click", (ev) => {
+        if (source === "sim") return;
+        ev.stopPropagation();
+        if (zone) {
+          highlight(zone);
+          send({ kind: "select", id: zone, name: place || null });
+        } else {
+          map.easeTo({ center: at(list[0]), zoom: Math.max(map.getZoom(), 18.5), duration: dur(600) });
+        }
+      });
+      friendMarkers.push(new maplibregl.Marker({ element: root, anchor: "bottom" }).setLngLat(at(list[0])).addTo(map));
+    });
   }
 
   function stop() {
@@ -857,5 +935,5 @@ window.opennetMap = (() => {
     send = () => {};
   }
 
-  return { start, highlight, flyToZone, setFriends, recenter, resetView, stop, setSource, simFix, setTheme };
+  return { start, highlight, flyToZone, flyToPoint, setFriends, recenter, resetView, stop, setSource, simFix, setTheme };
 })();

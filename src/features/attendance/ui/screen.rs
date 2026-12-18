@@ -2,13 +2,15 @@
 
 use dioxus::prelude::*;
 
-use super::absent_dates_sheet::AbsentDatesSheet;
+use super::absence_reason_sheet::AbsenceReasonSheet;
+use super::absent_dates_sheet::{hour_line, AbsentDatesSheet};
 use super::banners::AttendanceBanners;
 use super::bunk_card::BunkCard;
 use super::course_budgets::CourseBudgets;
 use super::course_detail::CourseDetailSheet;
 use super::course_list::CourseList;
 use super::daily_hours_sheet::DailyHoursSheet;
+use super::day_card::day_label;
 use super::day_list::DayList;
 use super::lab_day_picker::LabDayPicker;
 use super::recalibrate_sheet::RecalibrateSheet;
@@ -24,7 +26,9 @@ use crate::features::attendance::model::{
     AttendanceRecord, DayRecord, EditMode, HourCell, HourOverride, LocalDate, Target, ViewMode,
 };
 use crate::features::attendance::overrides::logic as marks;
-use crate::features::attendance::overrides::model::{OverrideStore, ToggleOutcome};
+use crate::features::attendance::overrides::model::{
+    AbsenceReason, HourKey, OverrideStore, ToggleOutcome,
+};
 use crate::features::attendance::overrides::service as marks_service;
 use crate::features::attendance::semester_progress::model::SemesterProgress;
 use crate::features::attendance::semester_progress::service as semester_service;
@@ -59,7 +63,7 @@ pub fn AttendanceScreen() -> Element {
     let mut syncing = use_signal(|| true);
     let mut error = use_signal(|| None::<AttendanceError>);
     let mut stale_since = use_signal(|| None::<String>);
-    let mut mode = use_signal(ViewMode::default);
+    let mut mode = use_signal(service::load_view_mode);
     let mut semester = use_signal(|| None::<SemesterProgress>);
     // Bunk planner: calendar + timetable inputs, user hours and corrections.
     let mut planner = use_signal(|| None::<PlannerInputs>);
@@ -76,6 +80,8 @@ pub fn AttendanceScreen() -> Element {
     let mut detail_for = use_signal(|| None::<String>);
     // Absent-dates sheet: course code it is open for.
     let mut absent_for = use_signal(|| None::<String>);
+    // The absent hour whose reason is being edited.
+    let mut reason_for = use_signal(|| None::<(LocalDate, HourCell)>);
     // Lab-day picker: course code of the tapped bunk-planner row.
     let mut lab_for = use_signal(|| None::<String>);
     let mut set_planner = move |kit: &sastrakit::Sastrakit, inputs: Option<PlannerInputs>| {
@@ -221,6 +227,32 @@ pub fn AttendanceScreen() -> Element {
             None => {}
         }
     };
+    // A reason for one absent hour: apply at once, save, undo on failure.
+    let on_reason_save = move |reason: Option<AbsenceReason>| {
+        let Some((date, cell)) = reason_for() else {
+            return;
+        };
+        reason_for.set(None);
+        let Some(kit) = auth.kit() else {
+            return;
+        };
+        let before = overrides.peek().clone();
+        let mut next = before.clone();
+        marks::set_reason(
+            &mut next,
+            HourKey {
+                date,
+                period: cell.period,
+            },
+            reason,
+        );
+        overrides.set(next.clone());
+        if let Err(e) = marks_service::save(&kit, &next) {
+            log::warn!("attendance: could not save reason: {e}");
+            overrides.set(before);
+            toast.show("Couldn't save the reason. Try again.", Tone::Danger);
+        }
+    };
     let summary = logic::summarize_courses(&views);
     let has_rows = !views.is_empty();
     let inputs = planner();
@@ -353,7 +385,10 @@ pub fn AttendanceScreen() -> Element {
                 }
                 ViewModeToggle {
                     mode: mode(),
-                    onchange: move |m| mode.set(m),
+                    onchange: move |m| {
+                        mode.set(m);
+                        service::save_view_mode(m);
+                    },
                 }
                 if mode() == ViewMode::Coursewise {
                     CourseList {
@@ -385,6 +420,7 @@ pub fn AttendanceScreen() -> Element {
                     course_name: course.record.course_title.clone().unwrap_or_else(|| course.record.course_code.clone()),
                     present: course.present,
                     absent: course.absent,
+                    od: course.od,
                     left: left_for(&course.record.course_code),
                     on_close: move |()| detail_for.set(None),
                     on_absent_dates: move |()| {
@@ -400,8 +436,19 @@ pub fn AttendanceScreen() -> Element {
                     course_code: course.record.course_code.clone(),
                     course_name: course.record.course_title.clone().unwrap_or_else(|| course.record.course_code.clone()),
                     days: shown_days(),
+                    reasons: overrides.read().reasons.clone(),
                     on_od,
+                    on_reason: move |hour| reason_for.set(Some(hour)),
                     on_close: move |()| absent_for.set(None),
+                }
+            }
+            if let Some((date, cell)) = reason_for() {
+                AbsenceReasonSheet {
+                    title: format!("{} · {}", day_label(date), hour_line(&cell)),
+                    tags: overrides.read().reason_tags.clone(),
+                    current: marks::reason_for(&overrides.read(), HourKey { date, period: cell.period }).cloned(),
+                    on_save: on_reason_save,
+                    on_close: move |()| reason_for.set(None),
                 }
             }
             if let Some((code, name, raw_code, options)) = lab_for().and_then(|code| {

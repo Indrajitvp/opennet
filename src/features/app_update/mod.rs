@@ -23,12 +23,14 @@ pub const RELEASES_API: &str =
     "https://api.github.com/repos/Opennet-sastra/opennet/releases?per_page=10";
 
 /// Release asset name that never changes, so one link always downloads the
-/// newest APK (`release.yml` uploads it next to the versioned file).
-pub const STABLE_APK_NAME: &str = "opennet-android-arm64.apk";
+/// newest APK (`release.yml` uploads it next to the versioned file). The old
+/// name, `opennet-android-arm64.apk`, now serves the farewell build for the
+/// old package id (src/farewell.rs) and must never be picked here.
+pub const STABLE_APK_NAME: &str = "opennet-arm64.apk";
 
 /// Permanent "download the latest app" link (shared with friends).
 pub const LATEST_APK_URL: &str =
-    "https://github.com/Opennet-sastra/opennet/releases/latest/download/opennet-android-arm64.apk";
+    "https://github.com/Opennet-sastra/opennet/releases/latest/download/opennet-arm64.apk";
 
 /// This build's version.
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");

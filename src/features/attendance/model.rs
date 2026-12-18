@@ -64,6 +64,7 @@ pub struct HourCell {
     pub raw: HourStatus,  // portal value
     pub effective: HourStatus, // after overrides
     pub override_kind: HourOverride, // which override (if any) applied
+    pub portal_od: bool,  // the portal marked this hour OD (on duty); `raw` is Present
     pub course_code: Option<String>, // from timetable slot, normalised
     pub course_name: Option<String>, // description from AttendanceRecord
     pub time_label: Option<String>, // start time from timetable BellSchedule
@@ -86,17 +87,6 @@ pub struct DayTotals {
     pub scheduled: u32,
 }
 
-/// Monthly cumulative row (present / absent / OD / medical). Missing from sastrakit.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CumulativeMonth {
-    pub month_year: String,
-    pub present: u32,
-    pub absent: u32,
-    pub od_present: u32,
-    pub od_absent: u32,
-    pub medical: u32,
-}
-
 /// Course-wise attendance after applying user overrides. Wraps the portal
 /// record so the original numbers stay available for "portal vs adjusted".
 #[derive(Clone, Debug, PartialEq)]
@@ -106,6 +96,7 @@ pub struct CourseView {
     pub absent: u32,              // adjusted
     pub total: u32,               // adjusted
     pub percent: Option<f32>,     // recomputed from adjusted numbers; None when total == 0
+    pub od: u32, // OD hours: posted by the portal plus the student's own OD marks shown
 }
 
 /// Headline numbers for the summary card.
@@ -140,14 +131,4 @@ pub enum EditMode {
     View,
     MarkOd,
     MarkAbsent,
-}
-
-/// Everything the attendance screen renders from.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct AttendanceSnapshot {
-    pub courses: Vec<AttendanceRecord>, // sastrakit: Sastrakit::attendance_summary
-    pub absent_hours: Vec<AbsentHourRecord>, // sastrakit: Sastrakit::attendance_logs
-    pub days: Vec<DayRecord>,           // hour-wise grid (missing from sastrakit)
-    pub cumulative: Vec<CumulativeMonth>, // monthly table (missing from sastrakit)
-    pub fetched_at_unix: Option<i64>,   // when the portal data was fetched
 }

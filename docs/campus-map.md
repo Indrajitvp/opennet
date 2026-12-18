@@ -4,8 +4,9 @@ An offline, full-screen map of the SASTRA campus. It shows where you are and
 which building or area you're in. Everything runs on the phone: the map data,
 the renderer, the fonts and the zone detection are all inside the app. No tile
 server and no network. Your coordinates never leave the device; with
-"Friends on the map" turned on, only the *zone id* (the building you're in) is
-shared with the friends you added.
+"Friends on the map" turned on, only a *grid spot* (your 30 m square and the
+10 m spot inside it, see "What friends see" below) is shared with the friends
+you added.
 
 ---
 
@@ -183,7 +184,8 @@ own header and tab bar. It also respects `env(safe-area-inset-*)` for notches.
 |---|---|
 | `start(dioxus, geo, opts)` | Builds the map. Never resolves, which keeps the eval channel open. |
 | `highlight(zoneId)` | Paints that zone blue. Pass `""` to clear. |
-| `setFriends([{name, zone}])` | Replaces friend markers. Initials are placed at the zone's centroid and offset when several people share a zone. |
+| `setFriends([{name, key, lat?, lon?, zone?, label?, ago?}])` | Replaces friend markers: one bubble card per spot (grid spot at `lat`/`lon`, or an older share at the zone's label point); friends on the same spot share a card. |
+| `flyToPoint(lat, lon)` | Eases the camera to a friend's grid spot. |
 | `recenter()` | Eases to your last position (zoom ≥ 17.5). |
 | `resetView()` | Fits the campus outline. |
 | `setSource("gps" \| "sim")` | `sim` clears the geolocation watch; `gps` starts it again. |
@@ -241,10 +243,34 @@ These came out of testing on real phones:
   `navigator.geolocation`.
 - If permission is denied, GPS errors appear in the status line. The map still
   works, but no zone is detected.
-- **Nothing is sent anywhere.** Fixes go only from the WebView to Rust in the
-  same process. Zone matching happens on the device. When a friends feature
-  exists, the design is to share **only the zone id**, never coordinates. See
-  the module doc in `zones.rs`.
+- **Coordinates are never sent.** Fixes go only from the WebView to Rust in
+  the same process; zone matching and the grid happen on the device.
+
+---
+
+## What friends see (the grid)
+
+Named zones only cover buildings and areas, so a friend on a road or a lawn
+used to show as just "on campus". Sharing therefore uses a grid
+(`src/features/campus_map/grid.rs`), and zones only name places:
+
+- **Squares.** 30 m × 30 m from a fixed origin (`10.7225, 79.0110`, south-west
+  of campus), the same on every phone and every map version. Changing the
+  origin or size means a new prefix.
+- **What is shared.** `g30:<col>:<row>:<dx><dy>`: the square plus the 10 m spot
+  inside it (3 × 3), e.g. `g30:41:17:21`. Never coordinates.
+- **When.** Only when the square changes: you must be 8 m past its edge, and
+  (on the map screen) seen there in 2 fixes in a row. Moving inside a square
+  sends nothing. The spot is the one from the fix that crossed the edge.
+  Every 10 min the last value is re-sent unchanged (the server forgets after
+  30 min). Fixes worse than 50 m are ignored; outside the campus circle clears.
+- **Background.** Each location update (every 2–5 min on campus) runs in a
+  fresh process, so the last sent value is kept in `presence-last.json` and
+  `grid::background_send` decides: new square, heartbeat, or nothing.
+- **Viewing.** A friend's card sits at the spot's centre. Its label comes from
+  the viewer's own map: the building it's in, "near X" within 150 m of a
+  named place, else "On campus". Zone ids from 1.0.x phones still work (drawn
+  at the zone; the campus outline gets no pin).
 
 ---
 

@@ -85,12 +85,6 @@ pub fn teaching_week_start(date: LocalDate) -> LocalDate {
     add_days(date, -back)
 }
 
-/// Parses a weekday from free text ("Wednesday order", "45 - Wed",
-/// "Monday"). Whole-word match only, so "month" is not Monday.
-pub fn parse_weekday_label(text: &str) -> Option<Weekday> {
-    todo!()
-}
-
 /// Holiday name used for a Saturday the academic calendar doesn't list as a
 /// working day (Saturday classes are rare and always on the calendar).
 pub const SATURDAY_HOLIDAY: &str = "Saturday";

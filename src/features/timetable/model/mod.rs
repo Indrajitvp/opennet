@@ -13,9 +13,7 @@ mod time;
 
 pub use calendar::{CalendarDay, DayOrder, NoClassReason};
 pub use derived::{FreeBlock, LabChoice, NowStatus, UpcomingClass, ViewMode};
-pub use edits::{
-    LabDayPreference, Reminder, ReminderSettings, SlotOverride, SlotOverrideKind, UserEdits,
-};
+pub use edits::{LabDayPreference, SlotOverride, SlotOverrideKind, UserEdits};
 pub use schedule::{ClassInfo, DaySchedule, ResolvedSlot, SlotKind, SlotSource, WeekSchedule};
 pub use source::{Course, Owner, RawEntry, Timetable};
 pub use time::{

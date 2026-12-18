@@ -1,6 +1,7 @@
-//! Attendance tab UI. Built from `crate::ui` design-system pieces; every
-//! component reads `state::use_attendance()` instead of prop-drilling.
+//! Attendance tab UI, built from `crate::ui` design-system pieces. The
+//! screen holds the signals and passes data down as props.
 
+pub mod absence_reason_sheet; // why an hour was missed (tag or own words)
 pub mod absent_dates_sheet; // per-course absent hours, each can be marked OD
 pub mod banners; // stale-data / error / "numbers include your ODs" notices
 pub mod bunk_card; // overall semester bunk plan

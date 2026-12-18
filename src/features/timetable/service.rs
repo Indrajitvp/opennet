@@ -1,6 +1,6 @@
 //! IO for the timetable: portal data via sastrakit, local persistence of
-//! the cached snapshot and user edits, calendar day orders, and platform
-//! notifications. No UI and no time logic here.
+//! the cached snapshot and user edits, and calendar day orders. No UI and
+//! no time logic here.
 
 use chrono::Timelike;
 use sastrakit::{
@@ -10,8 +10,8 @@ use sastrakit::{
 use super::logic::{normalize_text, title_case, weekday_of, weekday_short};
 use super::model::{
     BellSchedule, CalendarDay, ClockTime, Course, DayOrder, LabDayPreference, LocalDate,
-    LocalDateTime, NoClassReason, Owner, PeriodNo, PeriodSlot, RawEntry, Reminder, Timetable,
-    UserEdits, Weekday, TEACHING_DAYS,
+    LocalDateTime, NoClassReason, Owner, PeriodNo, PeriodSlot, RawEntry, SlotOverride,
+    SlotOverrideKind, Timetable, UserEdits, Weekday, TEACHING_DAYS,
 };
 
 /// Errors surfaced to the timetable state.
@@ -116,32 +116,43 @@ impl TimetableService {
         self.cached().ok_or(TimetableError::NoTimetable)
     }
 
-    /// Loads user edits (lab days, overrides, day orders, notes, reminders).
+    /// Loads the student's edits (per account): split-batch picks, weekly
+    /// slot changes, day-order corrections and course notes.
     pub fn load_edits(&self) -> UserEdits {
-        // Only the split-batch picks are stored so far (per account); slot
-        // overrides, notes and day-order fixes are not built yet.
-        let lab_days = self
-            .sync
-            .student_id()
-            .and_then(|student| self.sync.store().setting(student, KEY_BATCH).ok().flatten())
-            .map(|raw| decode_picks(&raw))
-            .unwrap_or_default();
+        let read = |key: &str| {
+            self.sync
+                .student_id()
+                .and_then(|student| self.sync.store().setting(student, key).ok().flatten())
+                .unwrap_or_default()
+        };
         UserEdits {
-            lab_days,
-            ..UserEdits::default()
+            lab_days: decode_picks(&read(KEY_BATCH)),
+            slot_overrides: decode_slots(&read(KEY_SLOTS)),
+            day_orders: decode_day_orders(&read(KEY_DAY_ORDERS)),
+            course_notes: serde_json::from_str(&read(KEY_NOTES)).unwrap_or_default(),
         }
     }
 
-    /// Persists the user edits that are stored (split-batch picks).
+    /// Persists every edit (see `load_edits`).
     pub fn save_edits(&self, edits: &UserEdits) -> Result<(), TimetableError> {
         let student = self
             .sync
             .student_id()
             .ok_or_else(|| TimetableError::Storage("not signed in".into()))?;
-        self.sync
-            .store()
-            .set_setting(student, KEY_BATCH, &encode_picks(&edits.lab_days))
-            .map_err(|e| TimetableError::Storage(e.to_string()))
+        let notes = serde_json::to_string(&edits.course_notes)
+            .map_err(|e| TimetableError::Storage(e.to_string()))?;
+        for (key, value) in [
+            (KEY_BATCH, encode_picks(&edits.lab_days)),
+            (KEY_SLOTS, encode_slots(&edits.slot_overrides)),
+            (KEY_DAY_ORDERS, encode_day_orders(&edits.day_orders)),
+            (KEY_NOTES, notes),
+        ] {
+            self.sync
+                .store()
+                .set_setting(student, key, &value)
+                .map_err(|e| TimetableError::Storage(e.to_string()))?;
+        }
+        Ok(())
     }
 
     /// Dated day orders from the saved academic calendar: holidays and
@@ -152,21 +163,98 @@ impl TimetableService {
             .map(|cal| calendar_to_days(cal.days.values()))
             .unwrap_or_default()
     }
-
-    /// Replaces all scheduled class reminders with `reminders`.
-    /// No-op (Ok) on platforms without local notifications.
-    pub fn schedule_reminders(&self, reminders: &[Reminder]) -> Result<(), TimetableError> {
-        todo!()
-    }
-
-    /// Cancels every class reminder this feature scheduled.
-    pub fn cancel_reminders(&self) -> Result<(), TimetableError> {
-        todo!()
-    }
 }
 
 /// Per-account setting holding the split-batch picks: `"Tue:PHY101;Thu:CHE101"`.
 const KEY_BATCH: &str = "timetable.batch";
+/// Weekly slot changes: `"Mon:3=CSE301;Tue:5=-"` (`-` = free).
+const KEY_SLOTS: &str = "timetable.slots";
+/// Day-order corrections: `"2026-12-19=Wed;2026-12-24=off"`.
+const KEY_DAY_ORDERS: &str = "timetable.day_orders";
+/// Course notes: a JSON object, course code -> note.
+const KEY_NOTES: &str = "timetable.notes";
+
+/// Reason shown for a date the student marked as having no classes.
+pub const MARKED_NO_CLASSES: &str = "No classes (marked by you)";
+
+fn teaching_day(short: &str) -> Option<Weekday> {
+    TEACHING_DAYS
+        .iter()
+        .copied()
+        .find(|d| weekday_short(*d) == short.trim())
+}
+
+fn encode_slots(overrides: &[SlotOverride]) -> String {
+    overrides
+        .iter()
+        .map(|o| {
+            let what = match &o.kind {
+                SlotOverrideKind::Course { code } => code.as_str(),
+                SlotOverrideKind::Free => "-",
+            };
+            format!("{}:{}={what}", weekday_short(o.day), o.period.0)
+        })
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+fn decode_slots(raw: &str) -> Vec<SlotOverride> {
+    raw.split(';')
+        .filter_map(|part| {
+            let (slot, what) = part.split_once('=')?;
+            let (day, period) = slot.split_once(':')?;
+            let what = what.trim();
+            Some(SlotOverride {
+                day: teaching_day(day)?,
+                period: PeriodNo(period.trim().parse().ok()?),
+                kind: match what {
+                    "" => return None,
+                    "-" => SlotOverrideKind::Free,
+                    code => SlotOverrideKind::Course { code: code.into() },
+                },
+            })
+        })
+        .collect()
+}
+
+fn encode_day_orders(days: &[CalendarDay]) -> String {
+    days.iter()
+        .filter_map(|d| {
+            let what = match &d.order {
+                DayOrder::Follows(wd) => weekday_short(*wd),
+                DayOrder::NoClasses(_) => "off",
+                DayOrder::Unknown => return None,
+            };
+            let LocalDate { year, month, day } = d.date;
+            Some(format!("{year:04}-{month:02}-{day:02}={what}"))
+        })
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+fn decode_day_orders(raw: &str) -> Vec<CalendarDay> {
+    raw.split(';')
+        .filter_map(|part| {
+            let (date, what) = part.split_once('=')?;
+            let mut ymd = date.trim().split('-').map(str::parse::<u32>);
+            let (Some(Ok(year)), Some(Ok(month)), Some(Ok(day))) =
+                (ymd.next(), ymd.next(), ymd.next())
+            else {
+                return None;
+            };
+            let date = LocalDate {
+                year: i32::try_from(year).ok()?,
+                month: u8::try_from(month).ok().filter(|m| (1..=12).contains(m))?,
+                day: u8::try_from(day).ok().filter(|d| (1..=31).contains(d))?,
+            };
+            let order = match what.trim() {
+                "off" => DayOrder::NoClasses(NoClassReason::Event(MARKED_NO_CLASSES.into())),
+                wd => DayOrder::Follows(teaching_day(wd)?),
+            };
+            Some(CalendarDay { date, order })
+        })
+        .collect()
+}
 
 fn encode_picks(picks: &[LabDayPreference]) -> String {
     picks
@@ -349,6 +437,52 @@ mod tests {
             start_time: None,
             end_time: None,
         }
+    }
+
+    #[test]
+    fn slot_changes_round_trip() {
+        let slots = vec![
+            SlotOverride {
+                day: Weekday::Mon,
+                period: PeriodNo(3),
+                kind: SlotOverrideKind::Course {
+                    code: "CSE301".into(),
+                },
+            },
+            SlotOverride {
+                day: Weekday::Tue,
+                period: PeriodNo(5),
+                kind: SlotOverrideKind::Free,
+            },
+        ];
+        let raw = encode_slots(&slots);
+        assert_eq!(raw, "Mon:3=CSE301;Tue:5=-");
+        assert_eq!(decode_slots(&raw), slots);
+        assert!(decode_slots("").is_empty());
+        assert!(decode_slots("Sun:3=X;Mon:x=Y;Mon:2=").is_empty());
+    }
+
+    #[test]
+    fn day_orders_round_trip() {
+        let d = |day| LocalDate {
+            year: 2026,
+            month: 12,
+            day,
+        };
+        let days = vec![
+            CalendarDay {
+                date: d(19),
+                order: DayOrder::Follows(Weekday::Wed),
+            },
+            CalendarDay {
+                date: d(24),
+                order: DayOrder::NoClasses(NoClassReason::Event(MARKED_NO_CLASSES.into())),
+            },
+        ];
+        let raw = encode_day_orders(&days);
+        assert_eq!(raw, "2026-12-19=Wed;2026-12-24=off");
+        assert_eq!(decode_day_orders(&raw), days);
+        assert!(decode_day_orders("2026-13-01=Mon;junk;2026-12-05=Sun").is_empty());
     }
 
     #[test]

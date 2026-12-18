@@ -209,9 +209,12 @@ async fn preview_zone(args: &[String]) -> Result<(), String> {
     );
     let found = campus::whereabouts(lat, lon, accuracy_m);
     println!("This fix: {found:?}");
+    let spot = campus::grid_spot(lat, lon, accuracy_m);
+    let code = spot.map(|s| s.map(crate::features::campus_map::grid::Spot::code));
+    println!("Grid spot to share: {code:?}");
     if args.iter().any(|a| a == "--share") {
-        if let Some(zone) = found.to_share() {
-            crate::features::campus_map::presence::set_my_zone_stored(zone)
+        if let Some(code) = code {
+            crate::features::campus_map::presence::set_my_zone_stored(code.as_deref())
                 .await
                 .map_err(|e| e.message())?;
             println!("Shared.");

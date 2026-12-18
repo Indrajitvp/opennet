@@ -103,14 +103,16 @@ pub async fn run(job: Job) -> Vec<Notice> {
             accuracy_m,
         } => {
             if prefs.campus_presence {
-                if let Some(zone) = campus::whereabouts(lat, lon, accuracy_m).to_share() {
-                    share(zone).await;
+                if let Some(spot) = campus::grid_spot(lat, lon, accuracy_m) {
+                    share_spot(spot, lat, lon).await;
                 }
             }
             Vec::new()
         }
         Job::LeftCampus => {
-            share(None).await;
+            if share(None).await {
+                campus::save_last_sent(None, now_unix());
+            }
             Vec::new()
         }
         Job::ClassAlert { minute } => class_alert_notices(minute, now),
@@ -366,11 +368,37 @@ pub fn day_hours(kit: &Sastrakit, date: LocalDate) -> (Vec<Planned>, Vec<MarkedH
 }
 
 #[cfg_attr(not(target_os = "android"), allow(dead_code))] // the JNI entry point calls it
-async fn share(zone: Option<&str>) {
+/// Shares a place; true when the server took it.
+async fn share(zone: Option<&str>) -> bool {
     use crate::features::campus_map::presence::set_my_zone_stored;
-    if let Err(e) = set_my_zone_stored(zone).await {
-        log::warn!("background: could not share zone: {}", e.message());
+    match set_my_zone_stored(zone).await {
+        Ok(()) => true,
+        Err(e) => {
+            log::warn!("background: could not share zone: {}", e.message());
+            false
+        }
     }
+}
+
+/// Sends a fix's grid spot only when its 30 m square differs from the last
+/// one sent (or the heartbeat is due), and remembers what was sent: each fix
+/// runs in a fresh process, so the memory is a small file.
+async fn share_spot(spot: Option<crate::features::campus_map::grid::Spot>, lat: f64, lon: f64) {
+    use crate::features::campus_map::grid;
+    let now = now_unix();
+    let (x, y) = grid::to_xy(lat, lon);
+    let previous = campus::last_sent();
+    if let Some(code) = grid::background_send(previous.as_ref(), spot, x, y, now) {
+        if share(code.as_deref()).await {
+            campus::save_last_sent(code.as_deref(), now);
+        }
+    }
+}
+
+fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
 #[cfg(test)]

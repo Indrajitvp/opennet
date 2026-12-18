@@ -79,8 +79,9 @@ import java.util.Calendar
 import kotlin.concurrent.thread
 
 // Must match [android] identifier in Dioxus.toml (dx's generated Kotlin uses
-// BuildConfig from this package). Fork builds rewrite both; see release.yml.
-typealias BuildConfig = com.example.Opennet.BuildConfig
+// BuildConfig from this package). Fork and farewell builds rewrite both;
+// see release.yml.
+typealias BuildConfig = io.github.opennet_sastra.opennet.BuildConfig
 
 class MainActivity : WryActivity() {
     private val scope = MainScope()

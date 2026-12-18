@@ -1,18 +1,16 @@
-//! Sign-in screen. The captcha is solved on-device by sastrakit, so there is
+//! Portal sign-in (step 2 of onboarding). The captcha is solved on-device by sastrakit, so there is
 //! no captcha field.
 
 use dioxus::prelude::*;
 
+use super::onboarding::Onboarding;
 use super::redirect::RedirectTo;
 use crate::features::account::use_account;
 use crate::features::auth::logic::{can_submit, session_redirect, SIGNING_IN_STATUS};
 use crate::features::auth::{service, use_auth};
-use crate::ui::layout::{Route, Screen};
-use crate::ui::primitives::{
-    Align, Banner, Button, ButtonSize, ButtonVariant, FieldKind, Stack, Text, TextField,
-    TextVariant,
-};
-use crate::ui::theme::{Space, Tone};
+use crate::ui::layout::Route;
+use crate::ui::primitives::{Banner, Button, ButtonSize, ButtonVariant, FieldKind, TextField};
+use crate::ui::theme::Tone;
 
 /// Register number (prefilled with the last one used), password with a
 /// show/hide toggle, and a Sign in button with a busy state. A successful
@@ -62,65 +60,70 @@ pub fn Login() -> Element {
         FieldKind::Password
     };
     let toggle_label = if show_password() { "Hide" } else { "Show" };
+    let (step, title) = if adding {
+        (0, "Add account")
+    } else {
+        (2, "Sign in to the portal")
+    };
     rsx! {
-        Screen {
-            Stack { gap: Space::Xl,
-                Stack { gap: Space::Xs,
-                    Text { variant: TextVariant::Title,
-                        if adding { "Add account" } else { "Sign in" }
-                    }
-                    Text { variant: TextVariant::Caption, "Use your SASTRA student portal login." }
+        Onboarding {
+            step,
+            title,
+            subtitle: "Use your SASTRA student portal login. It stays on this device.",
+            div { class: "ob-item", style: "--d:1",
+                TextField {
+                    label: "Register number",
+                    value: reg_no(),
+                    kind: FieldKind::Number,
+                    disabled: busy(),
+                    oninput: move |v| reg_no.set(v),
                 }
-                Stack { gap: Space::Md,
-                    TextField {
-                        label: "Register number",
-                        value: reg_no(),
-                        kind: FieldKind::Number,
-                        disabled: busy(),
-                        oninput: move |v| reg_no.set(v),
-                    }
-                    TextField {
-                        label: "Password",
-                        value: password(),
-                        kind: pw_kind,
-                        disabled: busy(),
-                        oninput: move |v| password.set(v),
-                        onsubmit: submit,
-                        trailing: rsx! {
-                            Button {
-                                label: toggle_label,
-                                variant: ButtonVariant::Ghost,
-                                size: ButtonSize::Sm,
-                                onclick: move |_| show_password.toggle(),
-                            }
-                        },
-                    }
+            }
+            div { class: "ob-item", style: "--d:2",
+                TextField {
+                    label: "Password",
+                    value: password(),
+                    kind: pw_kind,
+                    disabled: busy(),
+                    oninput: move |v| password.set(v),
+                    onsubmit: submit,
+                    trailing: rsx! {
+                        Button {
+                            label: toggle_label,
+                            variant: ButtonVariant::Ghost,
+                            size: ButtonSize::Sm,
+                            onclick: move |_| show_password.toggle(),
+                        }
+                    },
                 }
-                if let Some(message) = error() {
+            }
+            if let Some(message) = error() {
+                div { class: "ob-pop",
                     Banner { tone: Tone::Danger, message }
                 }
-                Stack { gap: Space::Sm, align: Align::Center,
+            }
+            div { class: "ob-item ob__actions", style: "--d:3",
+                Button {
+                    label: if busy() { "Signing in…" } else { "Sign in" },
+                    size: ButtonSize::Lg,
+                    full_width: true,
+                    loading: busy(),
+                    disabled: !can_submit(&reg_no(), &password(), busy()),
+                    onclick: move |_| submit(()),
+                }
+                if busy() {
+                    p { class: "ob__hint ob-pop", "{SIGNING_IN_STATUS}" }
+                }
+                if adding && !busy() {
                     Button {
-                        label: if busy() { "Signing in…" } else { "Sign in" },
+                        label: "Cancel",
+                        variant: ButtonVariant::Ghost,
                         full_width: true,
-                        loading: busy(),
-                        disabled: !can_submit(&reg_no(), &password(), busy()),
-                        onclick: move |_| submit(()),
-                    }
-                    if busy() {
-                        Text { variant: TextVariant::Caption, "{SIGNING_IN_STATUS}" }
-                    }
-                    if adding && !busy() {
-                        Button {
-                            label: "Cancel",
-                            variant: ButtonVariant::Ghost,
-                            full_width: true,
-                            onclick: move |_| {
-                                if let Err(e) = auth.cancel_add_account() {
-                                    error.set(Some(e));
-                                }
-                            },
-                        }
+                        onclick: move |_| {
+                            if let Err(e) = auth.cancel_add_account() {
+                                error.set(Some(e));
+                            }
+                        },
                     }
                 }
             }

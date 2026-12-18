@@ -59,7 +59,9 @@ pub fn check_due(last_check: Option<i64>, now: i64) -> bool {
 }
 
 /// The newest published (non-draft) release with a valid version tag.
-/// Prefers the stable-named APK, then any arm64 APK, then the release page.
+/// Prefers the stable-named APK, then a versioned one (`opennet-vX.Y.Z-arm64.apk`),
+/// then the release page. `*-android-arm64.apk` is the old package's farewell
+/// build (or a release from before the move), never this app.
 pub fn pick_release(releases: &[ReleaseDto]) -> Option<UpdateInfo> {
     let release = releases
         .iter()
@@ -75,7 +77,7 @@ pub fn pick_release(releases: &[ReleaseDto]) -> Option<UpdateInfo> {
             .map(|a| a.browser_download_url.clone())
     };
     let download_url = apk(&|n| n == super::STABLE_APK_NAME)
-        .or_else(|| apk(&|n| n.ends_with("android-arm64.apk")))
+        .or_else(|| apk(&|n| n.ends_with("-arm64.apk") && !n.ends_with("android-arm64.apk")))
         .unwrap_or_else(|| release.html_url.clone());
     Some(UpdateInfo {
         version: release.tag_name.trim_start_matches('v').to_string(),
@@ -140,24 +142,38 @@ mod tests {
                 "v0.1.10",
                 false,
                 &[
-                    "opennet-v0.1.10-android-arm64.apk",
-                    "opennet-android-arm64.apk",
+                    "opennet-android-arm64.apk", // the old package's farewell build
+                    "opennet-v0.1.10-arm64.apk",
+                    "opennet-arm64.apk",
                 ],
             ),
             release("nightly", false, &[]),
         ];
         let u = pick_release(&list).unwrap();
         assert_eq!(u.version, "0.1.10");
-        assert_eq!(u.download_url, "https://dl/opennet-android-arm64.apk");
+        assert_eq!(u.download_url, "https://dl/opennet-arm64.apk");
 
         let only_versioned = vec![release(
             "v0.1.4",
             false,
-            &["opennet-v0.1.4-android-arm64.apk"],
+            &["opennet-android-arm64.apk", "opennet-v0.1.4-arm64.apk"],
         )];
         assert_eq!(
             pick_release(&only_versioned).unwrap().download_url,
-            "https://dl/opennet-v0.1.4-android-arm64.apk"
+            "https://dl/opennet-v0.1.4-arm64.apk"
+        );
+        // Only the old package's APK: the release page, never that file.
+        let old_only = vec![release(
+            "v0.1.4",
+            false,
+            &[
+                "opennet-v0.1.4-android-arm64.apk",
+                "opennet-android-arm64.apk",
+            ],
+        )];
+        assert_eq!(
+            pick_release(&old_only).unwrap().download_url,
+            "https://x/v0.1.4"
         );
         let no_apk = vec![release("v0.1.4", false, &["notes.txt"])];
         assert_eq!(

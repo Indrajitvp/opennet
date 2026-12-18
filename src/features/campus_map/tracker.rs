@@ -18,7 +18,9 @@ pub struct Fix {
 pub struct TrackerConfig {
     /// Fixes worse than this are ignored entirely.
     pub max_accuracy_m: f64,
-    /// Upper bound on how far outside an outline we still snap to it.
+    /// How far outside an outline we still snap to it: the fix's accuracy,
+    /// kept within `min_snap_m..=max_snap_m`.
+    pub min_snap_m: f64,
     pub max_snap_m: f64,
     /// Consecutive fixes needed before switching to a new zone.
     pub confirmations: u32,
@@ -28,7 +30,8 @@ impl Default for TrackerConfig {
     fn default() -> Self {
         Self {
             max_accuracy_m: 50.0,
-            max_snap_m: 15.0,
+            min_snap_m: super::zones::MIN_SNAP_M,
+            max_snap_m: super::zones::MAX_SNAP_M,
             confirmations: 2,
         }
     }
@@ -74,7 +77,9 @@ impl ZoneTracker {
         if fix.accuracy_m > self.config.max_accuracy_m {
             return Update::Rejected;
         }
-        let snap = fix.accuracy_m.min(self.config.max_snap_m);
+        let snap = fix
+            .accuracy_m
+            .clamp(self.config.min_snap_m, self.config.max_snap_m);
         let seen = index
             .locate(fix.lat, fix.lon, snap)
             .map(|m: Match<'_>| m.zone().id.clone());

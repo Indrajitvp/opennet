@@ -185,8 +185,10 @@ pub fn MapFriendsScreen() -> Element {
         let place = f
             .zone_id
             .as_deref()
-            .and_then(|id| index.get(id))
-            .map(|z| z.name.clone());
+            .and_then(|code| {
+                crate::features::campus_map::grid::SharedPlace::from_code(&index, code)
+            })
+            .map(|p| p.label().to_owned());
         let subtitle = match (place, f.updated_at) {
             (Some(p), Some(t)) => format!("{p} · {}", presence::ago(t, now)),
             (Some(p), None) => p,

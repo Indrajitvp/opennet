@@ -11,10 +11,13 @@ location = { precision = "fine", description = "Show which campus building you a
 
 # Google sign-in sheet (Credential Manager). Versions match compileSdk 34.
 [android]
-# The package id every released APK has used (dx's default before this was
-# set). Changing it makes a different app: installed copies could not update
-# and Google sign-in (tied to package + signing key) would stop working.
-identifier = "com.example.Opennet"
+# Permanent package id (since 1.1). Changing it makes a different app:
+# installed copies can't update and Google sign-in (an Android OAuth client
+# per package + signing SHA-1) stops working. Releases before 1.1 used
+# com.example.Opennet; that package now gets the farewell build
+# (src/farewell.rs, release.yml). Android ids allow no hyphens, hence the
+# underscore in opennet_sastra.
+identifier = "io.github.opennet_sastra.opennet"
 gradle_dependencies = [
     "androidx.credentials:credentials:1.3.0",
     "androidx.credentials:credentials-play-services-auth:1.3.0",
@@ -39,8 +42,8 @@ manifest = """
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
 """
 
-# Desktop installers (`dx bundle --platform desktop --release`). Android keeps
-# its own identifier above.
+# Desktop installers (`dx bundle --platform desktop --release`). Android has
+# its own identifier above (the desktop one has a hyphen Android can't take).
 [bundle]
 identifier = "io.github.opennet-sastra.opennet"
 publisher = "opennet contributors"

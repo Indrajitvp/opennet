@@ -392,6 +392,7 @@ mod tests {
                 .iter()
                 .enumerate()
                 .map(|(i, &raw)| HourCell {
+                    portal_od: false,
                     period: PeriodNo(i as u8 + 1),
                     raw,
                     effective: raw,

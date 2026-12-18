@@ -19,8 +19,6 @@ pub fn ProgressRing(
     let v = value.clamp(0.0, 100.0);
     let stroke = (f32::from(size) * 0.115).max(4.0);
     let r = (f32::from(size) - stroke) / 2.0;
-    let c = std::f32::consts::TAU * r;
-    let dash = c * v / 100.0;
     let centre = f32::from(size) / 2.0;
     rsx! {
         div {
@@ -43,7 +41,9 @@ pub fn ProgressRing(
                     stroke: "var(--c-surface-alt)",
                     stroke_width: "{stroke}",
                 }
+                // Normalised length: the dash is the percentage itself.
                 circle {
+                    class: "ui-ring__val",
                     cx: "{centre}",
                     cy: "{centre}",
                     r: "{r}",
@@ -51,16 +51,19 @@ pub fn ProgressRing(
                     stroke: "var(--t)",
                     stroke_width: "{stroke}",
                     stroke_linecap: "round",
-                    stroke_dasharray: "{dash} {c}",
+                    "pathLength": "100",
+                    stroke_dasharray: "{v} 100",
                     transform: "rotate(-90 {centre} {centre})",
                 }
             }
             div { class: "ui-ring__centre",
                 {children}
-                span { class: "ui-ring__pct", "{v.round()}%" }
+                span { class: "ui-ring__pct",
+                    crate::ui::motion::CountUp { value: format!("{}%", v.round()) }
+                }
             }
         }
     }
 }
 
-pub(crate) const CSS: &str = ".ui-ring{position:relative;flex:none}.ui-ring__svg{position:absolute;inset:0}.ui-ring__centre{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:800;line-height:1;color:var(--c-text)}.ui-ring__centre:has(>:not(.ui-ring__pct)) .ui-ring__pct{display:none}";
+pub(crate) const CSS: &str = ".ui-ring{position:relative;flex:none}.ui-ring__svg{position:absolute;inset:0}.ui-ring__centre{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:800;line-height:1;color:var(--c-text)}.ui-ring__centre:has(>:not(.ui-ring__pct)) .ui-ring__pct{display:none}.ui-ring__val{transition:stroke-dasharray 750ms var(--ease-std)}.ui-enter .ui-ring__val{animation:ui-ring-fill 1500ms var(--ease-std) 180ms backwards}@keyframes ui-ring-fill{from{stroke-dasharray:0 100}}";

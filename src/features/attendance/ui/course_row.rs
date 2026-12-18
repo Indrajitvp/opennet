@@ -53,7 +53,14 @@ pub fn CourseRow(course: CourseView, target: Target, on_open: Option<EventHandle
         .unwrap_or_else(|| course.record.course_code.clone());
     let pct = course.percent.unwrap_or(0.0);
     let pct_label = logic::percent_text(course.percent);
-    let detail = advice(course.present, course.total, target);
+    let detail = match course.od {
+        0 => advice(course.present, course.total, target),
+        n => format!(
+            "{} · {} on duty",
+            advice(course.present, course.total, target),
+            hours(n)
+        ),
+    };
     rsx! {
         div {
             class: if on_open.is_some() { "ui-press" } else { "" },

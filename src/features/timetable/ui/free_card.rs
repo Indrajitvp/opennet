@@ -21,7 +21,12 @@ pub fn free_with_line(names: &[String]) -> Option<String> {
 /// "Free · 2:00–4:15" or "Lunch", as a day-list row. `free_with` lists the
 /// nicknames of friends free for the whole block (see `free_together_at`).
 #[component]
-pub fn FreeCard(block: FreeBlock, is_now: bool, free_with: Vec<String>) -> Element {
+pub fn FreeCard(
+    block: FreeBlock,
+    is_now: bool,
+    free_with: Vec<String>,
+    onclick: Option<EventHandler<()>>,
+) -> Element {
     // A lone lunch period reads "Lunch"; lunch inside a longer gap stays "Free".
     let title = if block.includes_lunch && block.from == block.to {
         "Lunch"
@@ -40,6 +45,8 @@ pub fn FreeCard(block: FreeBlock, is_now: bool, free_with: Vec<String>) -> Eleme
             subtitle,
             value: is_now.then(|| "Now".to_string()),
             status_tone: is_now.then_some(Tone::Primary),
+            chevron: false,
+            onclick: onclick.map(|h| EventHandler::new(move |_: MouseEvent| h.call(()))),
         }
     }
 }

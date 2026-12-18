@@ -46,10 +46,16 @@ pub fn Screen(
     } else {
         "ui-screen__body"
     };
-    let content_class = if padded {
-        "ui-screen__content ui-screen__content--padded"
-    } else {
-        "ui-screen__content"
+    // First visit to this route in this run: the content staggers in.
+    let entering = use_hook(|| {
+        dioxus::router::try_router()
+            .is_some_and(|r| crate::ui::motion::first_visit(&r.full_route_string()))
+    });
+    let content_class = match (padded, entering) {
+        (true, true) => "ui-screen__content ui-screen__content--padded ui-enter",
+        (true, false) => "ui-screen__content ui-screen__content--padded",
+        (false, true) => "ui-screen__content ui-enter",
+        (false, false) => "ui-screen__content",
     };
     rsx! {
         div { class: "ui-screen",
@@ -129,8 +135,8 @@ fn with_failure_toast(on_refresh: EventHandler<()>) -> EventHandler<()> {
     })
 }
 
-pub(crate) const CSS: &str = ".ui-screen{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--c-bg);animation:ui-fade-in 200ms ease-out}\
-.ui-shell--detail .ui-screen{animation:ui-push-in 260ms cubic-bezier(.2,.8,.2,1)}\
+pub(crate) const CSS: &str = ".ui-screen{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--c-bg);animation:ui-fade-in 330ms var(--ease-std)}\
+.ui-shell--detail .ui-screen{animation:ui-push-in 450ms var(--ease-out)}\
 .ui-screen__header{flex:none;padding-top:var(--safe-top);background:var(--c-bg);position:relative;z-index:2}\
 .ui-shell--offline .ui-screen__header{padding-top:0}\
 .ui-screen__header--scrolled{background:var(--c-bg)}\
@@ -140,6 +146,6 @@ pub(crate) const CSS: &str = ".ui-screen{flex:1;min-height:0;display:flex;flex-d
 .ui-screen__content{flex:1;display:flex;flex-direction:column;width:100%}\
 .ui-screen__content--padded{gap:var(--space-md);max-width:var(--m-content-max-w);margin:0 auto;flex:none;padding:var(--space-sm) max(var(--space-lg),var(--safe-right)) var(--space-xl) max(var(--space-lg),var(--safe-left))}\
 .ui-shell--detail .ui-screen__content--padded{padding-bottom:calc(var(--space-xl) + var(--safe-bottom))}\
-@keyframes ui-fade-in{from{opacity:0}to{opacity:1}}\
-@keyframes ui-push-in{from{opacity:0.4;transform:translateX(24%)}to{opacity:1;transform:none}}\
+@keyframes ui-fade-in{from{opacity:0;transform:translateY(6px)}}\
+@keyframes ui-push-in{from{opacity:0;transform:translateX(32px)}}\
 @keyframes ui-progress{from{background-position:-50% 0}to{background-position:150% 0}}";

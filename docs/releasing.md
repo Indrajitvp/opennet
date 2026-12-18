@@ -57,7 +57,8 @@ that never changes, which is what download buttons should link to.
 
 | Stable name | Contents |
 |---|---|
-| `opennet-android-arm64.apk` | Signed release build for ARM64 phones (also `opennet-vX.Y.Z-android-arm64.apk`). |
+| `opennet-arm64.apk` | Signed release build for ARM64 phones, package `io.github.opennet_sastra.opennet` (also `opennet-vX.Y.Z-arm64.apk`). |
+| `opennet-android-arm64.apk` | **Not the app.** The farewell build for the pre-1.1 package `com.example.Opennet` (see below). |
 | `opennet-windows-x86_64-setup.exe` | NSIS installer: per-user install (no admin), Start menu entry, uninstaller; installs WebView2 if the PC lacks it. |
 | `opennet-linux-amd64.deb` | Debian/Ubuntu package with a menu entry; `apt` installs `libwebkit2gtk-4.1` with it. |
 | `SHA256SUMS.txt` | Checksums of every file. |
@@ -65,7 +66,7 @@ that never changes, which is what download buttons should link to.
 Permanent links (always the newest release):
 
 ```text
-https://github.com/Opennet-sastra/opennet/releases/latest/download/opennet-android-arm64.apk
+https://github.com/Opennet-sastra/opennet/releases/latest/download/opennet-arm64.apk
 https://github.com/Opennet-sastra/opennet/releases/latest/download/opennet-windows-x86_64-setup.exe
 https://github.com/Opennet-sastra/opennet/releases/latest/download/opennet-linux-amd64.deb
 ```
@@ -162,10 +163,36 @@ The installer lands in `target\dx\opennet\bundle\windows\nsis\` as
 console window (`windows_subsystem` in `src/main.rs`); debug builds
 (`just run`) keep it for logs.
 
-Keep both identifiers as they are. `[android] identifier` is the package
-name every released APK has used; `[bundle] identifier` keys the Windows
+Keep both identifiers as they are. `[android] identifier` is the Android
+package name (permanent since 1.1); `[bundle] identifier` keys the Windows
 install, so changing it makes the next installer install a second copy
 instead of upgrading.
+
+## The package move (1.1) and the farewell build
+
+Releases up to 1.0.3 used dx's default package `com.example.Opennet`; from
+1.1 the app is `io.github.opennet_sastra.opennet`. Android treats a new
+package as a different app, so installs can't update into it. Every release
+therefore also builds the old package once more with `--features farewell`
+(`src/farewell.rs`) and uploads it as `opennet-android-arm64.apk`, the name
+the pre-1.1 in-app updater downloads. That build replaces the old app in
+place (same package and key, newer version) and:
+
+- shows one screen: install the new opennet, sign in again, uninstall this;
+- clears its alarms and campus geofence when opened;
+- until then answers any background job with one "opennet has moved"
+  notification, and nothing else.
+
+The new app's updater only takes `opennet-arm64.apk` / `opennet-vX.Y.Z-arm64.apk`.
+Keep building the farewell APK for a few releases, so installs that skip a
+version still land on it.
+
+Google sign-in is tied to package + signing key: each package needs an
+Android OAuth client in Google Cloud (project `opennet-sastra`) with the
+release key's SHA-1 (`F6:AF:D4:90:…:11:75`, see the signing notes):
+`io.github.opennet_sastra.opennet`, and `io.github.opennet_sastra.opennet.dev`
+for dev builds. The farewell build doesn't sign in, so the old clients can
+stay or go.
 
 ## Android packaging
 
@@ -179,20 +206,21 @@ icons from `android/res/` into the generated Gradle project, sets
 receivers and job service in the manifest (dx 0.7 cannot add `<application>`
 children; see `src/background/`), runs `assembleRelease`
 (R8 with wry's and `android/opennet-rules.pro`'s keep rules) and zip-aligns
-the APK, which the workflow then signs and checks (it fails if the APK is
-debuggable).
+the APK, which `tools/android-sign.sh` then signs and checks (it fails if
+the APK is debuggable).
 
 ## Dev builds from a fork
 
 When the Release workflow runs on a fork (any repository other than
-`Opennet-sastra/opennet`), the APK is built as `com.example.Opennet.dev`
-instead of `com.example.Opennet`. It installs next to the production app
-rather than clashing with it. Both show as "Opennet" in the launcher (dx
+`Opennet-sastra/opennet`), the APK is built as
+`io.github.opennet_sastra.opennet.dev` (and the farewell APK as
+`com.example.Opennet.dev`). They install next to the production apps
+rather than clashing with them. Both show as "Opennet" in the launcher (dx
 names the app after the crate). Local `dx build` keeps the production name.
 
 Google sign-in in a dev build needs its own Android OAuth client in Google
-Cloud (package `com.example.Opennet.dev` + the fork's signing SHA-1);
-until then the native account sheet fails there.
+Cloud (package `io.github.opennet_sastra.opennet.dev` + the fork's signing
+SHA-1); until then the native account sheet fails there.
 
 ## Versions of the tools used
 

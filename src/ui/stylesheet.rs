@@ -26,9 +26,10 @@ use super::theme::css::theme_css;
 /// Base reset + native-app feel shared by every page: no tap highlight, no
 /// text selection on chrome, no overscroll bounce, inputs >= 16px to stop
 /// webview zoom, `env(safe-area-inset-*)` exposed as `--safe-*` vars, press
-/// feedback, hidden scrollbars and reduced-motion support.
+/// feedback, hidden scrollbars, easing tokens (`--ease-out` enter,
+/// `--ease-std` state change, `--ease-in` exit) and reduced-motion support.
 pub(crate) const BASE_CSS: &str = "*,*::before,*::after{box-sizing:border-box}\
-:root{--safe-top:env(safe-area-inset-top,0px);--safe-right:env(safe-area-inset-right,0px);--safe-bottom:env(safe-area-inset-bottom,0px);--safe-left:env(safe-area-inset-left,0px)}\
+:root{--ease-out:cubic-bezier(.05,.7,.1,1);--ease-std:cubic-bezier(.2,0,0,1);--ease-in:cubic-bezier(.3,0,.8,.15);--safe-top:env(safe-area-inset-top,0px);--safe-right:env(safe-area-inset-right,0px);--safe-bottom:env(safe-area-inset-bottom,0px);--safe-left:env(safe-area-inset-left,0px)}\
 html,body{margin:0;padding:0;height:100%;overflow:hidden;overscroll-behavior:none;background:var(--c-bg)}\
 body{font-family:'Urbanist',system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',sans-serif;font-size:var(--fs-md);line-height:1.45;color:var(--c-text);-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;-webkit-text-size-adjust:100%;text-size-adjust:100%;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;touch-action:manipulation;user-select:none;-webkit-user-select:none;font-variant-numeric:tabular-nums}\
 #main{height:100%}\
@@ -43,7 +44,7 @@ img,svg{display:block}\
 :focus-visible{outline:2px solid var(--c-primary);outline-offset:2px}\
 .ui-press{transition:transform 120ms ease,background-color 160ms ease}\
 .ui-press:active:not(:disabled):not(.ui-row){transform:scale(0.97)}\
-@media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:1ms!important;animation-iteration-count:1!important;transition-duration:1ms!important}}";
+@media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:1ms!important;animation-delay:0s!important;animation-iteration-count:1!important;transition-duration:1ms!important;transition-delay:0s!important}}";
 
 /// Every component stylesheet, in a stable order (base and theme first).
 const PARTS: &[&str] = &[
@@ -100,6 +101,8 @@ const PARTS: &[&str] = &[
     toast_host::CSS,
     offline_banner::CSS,
     crash_screen::CSS,
+    // motion last: its entrance rules wrap everything above
+    super::motion::CSS,
 ];
 
 /// Urbanist variable font (OFL, `assets/fonts/OFL.txt`), bundled so the app

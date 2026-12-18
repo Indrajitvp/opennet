@@ -1,33 +1,40 @@
 //! Root timetable screen: provides state, picks the body for the current
 //! load state and view mode.
 //!
-//! Top-bar actions: "Class alerts" (the alerts sheet) and "Your lab batch"
-//! (the split-batch sheet). Out of scope for now: week grid, slot editor,
-//! day-order and note sheets.
+//! Top-bar actions: "Day order" (correct the selected date), "Class alerts"
+//! (the alerts sheet) and "Your lab batch" (the split-batch sheet). Tapping
+//! a class opens its note; a free hour, the slot editor. (No week grid: the
+//! Timetable tab is Day | Friends by design.)
 
 use dioxus::prelude::*;
 
 use super::alerts_sheet::ClassAlertsSheet;
 use super::batch_sheet::BatchSheet;
+use super::course_note_sheet::CourseNoteSheet;
+use super::day_note::{weekday_name, DayOrderNote};
+use super::day_order_sheet::DayOrderSheet;
 use super::day_tabs::DayTabs;
 use super::day_view::{DayView, FriendWeek};
 use super::header::TimetableHeader;
 use super::now_banner::NowBanner;
+use super::slot_editor_sheet::SlotEditorSheet;
 use super::states::{StaleBanner, TimetableEmpty, TimetableFailed, TimetableLoading};
 use crate::background::class_alerts::{self, ClassAlert, ClassAlerts};
 use crate::background::prefs;
 use crate::features::account::use_account;
 use crate::features::auth::use_auth;
 use crate::features::timetable::logic::{
-    add_days, resolve_day, split_choices, weekday_of, with_pick, SplitChoice,
+    add_days, day_order_for, format_range, resolve_day, split_choices, weekday_of, with_pick,
+    SplitChoice,
 };
 use crate::features::timetable::model::{
-    DaySchedule, LocalDate, ResolvedSlot, ViewMode, Weekday, TEACHING_DAYS,
+    DayOrder, DaySchedule, LocalDate, PeriodNo, ResolvedSlot, SlotKind, SlotOverrideKind, ViewMode,
+    Weekday, TEACHING_DAYS,
 };
 use crate::features::timetable::service::{TimetableError, TimetableService};
 use crate::features::timetable::state::{
-    use_lab_choices, use_now_status, use_timetable_provider, use_timetable_state,
-    use_week_schedule, LoadState,
+    use_now_status, use_timetable_provider, use_timetable_state, use_week_schedule, LoadState,
+    OpenSheet, TimetableState,
 };
 use crate::ui::layout::{use_toast, Screen, TopBar};
 use crate::ui::theme::{Space, Tone};
@@ -44,8 +51,10 @@ impl PartialEq for KitProp {
     }
 }
 
-/// Timetable tab. Layout: top bar, Day/Week switch, now banner, day tabs,
-/// day card, lab-days prompt.
+/// Timetable tab. Layout: top bar (day order, class alerts, lab batch),
+/// Day/Friends switch, now banner, day tabs, day-order note, day card.
+/// Tapping a class opens its note (and "Change this class"); tapping a free
+/// hour opens the slot editor.
 #[component]
 pub fn TimetableScreen() -> Element {
     rsx! { TimetableEntry { start: ViewMode::Day } }
@@ -134,6 +143,15 @@ fn TimetableRoot(kit: KitProp, start: ViewMode) -> Element {
     });
     let actions = rsx! {
         Button {
+            icon: IconName::Calendar,
+            aria_label: "Day order",
+            variant: ButtonVariant::Ghost,
+            onclick: move |_| {
+                let date = selected_date(state);
+                state.open_sheet(Some(OpenSheet::DayOrder { date }));
+            },
+        }
+        Button {
             icon: IconName::Bell,
             aria_label: "Class alerts",
             variant: ButtonVariant::Ghost,
@@ -177,15 +195,151 @@ fn TimetableRoot(kit: KitProp, start: ViewMode) -> Element {
                     on_close: move |()| batch_open.set(false),
                 }
             }
+            EditSheets {}
+        }
+    }
+}
+
+/// The date of the selected tab in the displayed week.
+fn selected_date(state: TimetableState) -> LocalDate {
+    let start = *state.week_start.peek();
+    let index = TEACHING_DAYS
+        .iter()
+        .position(|d| *d == *state.selected_day.peek())
+        .unwrap_or(0);
+    add_days(start, index as i32)
+}
+
+/// "Every Wednesday · 10:00–10:50" for periods `from..=to` of `day`'s order.
+fn slot_label(state: TimetableState, day: Weekday, from: PeriodNo, to: PeriodNo) -> String {
+    let bell = state.bell.read();
+    let start = bell.periods.iter().find(|p| p.no == from).map(|p| p.start);
+    let end = bell.periods.iter().find(|p| p.no == to).map(|p| p.end);
+    match (start, end) {
+        (Some(s), Some(e)) => format!("Every {} · {}", weekday_name(day), format_range(s, e)),
+        _ => format!("Every {}, hour {}", weekday_name(day), from.0),
+    }
+}
+
+/// The day-order, class-note and slot sheets (`TimetableState::sheet`).
+#[component]
+fn EditSheets() -> Element {
+    let state = use_timetable_state();
+    let service = use_context::<TimetableService>();
+    let toast = use_toast();
+    let close = move |()| state.open_sheet(None);
+    let Some(sheet) = state.sheet.read().clone() else {
+        return rsx! {};
+    };
+    match sheet {
+        OpenSheet::DayOrder { date } => {
+            let edits = state.edits.read();
+            let edited = edits.day_orders.iter().any(|d| d.date == date);
+            let current = day_order_for(date, &edits.day_orders, &state.calendar.read());
+            drop(edits);
+            rsx! {
+                DayOrderSheet {
+                    date,
+                    current,
+                    edited,
+                    on_save: move |order: Option<DayOrder>| {
+                        state.set_day_order(&service, date, order);
+                        state.open_sheet(None);
+                        toast.show("Day order saved", Tone::Success);
+                    },
+                    on_close: close,
+                }
+            }
+        }
+        OpenSheet::CourseNote { course_code, slot } => {
+            let (day, from, to) = slot;
+            let load = state.load.read();
+            let LoadState::Ready { data, .. } = &*load else {
+                return rsx! {};
+            };
+            let name = data
+                .courses
+                .iter()
+                .find(|c| c.code == course_code)
+                .map_or_else(|| course_code.clone(), |c| c.name.clone());
+            drop(load);
+            let initial = state
+                .edits
+                .read()
+                .course_notes
+                .get(&course_code)
+                .cloned()
+                .unwrap_or_default();
+            let code = course_code.clone();
+            rsx! {
+                CourseNoteSheet {
+                    course_code,
+                    course_name: name,
+                    slot_label: slot_label(state, day, from, to),
+                    initial,
+                    on_save: move |note: String| {
+                        state.set_course_note(&service, code.clone(), note);
+                        state.open_sheet(None);
+                        toast.show("Note saved", Tone::Success);
+                    },
+                    on_change_slot: move |()| {
+                        state.open_sheet(Some(OpenSheet::SlotEditor { day, from, to }));
+                    },
+                    on_close: close,
+                }
+            }
+        }
+        OpenSheet::SlotEditor { day, from, to } => {
+            let load = state.load.read();
+            let LoadState::Ready { data, .. } = &*load else {
+                return rsx! {};
+            };
+            let courses = data.courses.clone();
+            let slots = resolve_day(
+                &state.bell.read(),
+                day,
+                &data.entries,
+                &data.courses,
+                &state.edits.read(),
+            );
+            drop(load);
+            let showing = slots
+                .iter()
+                .find(|s| s.period.no == from)
+                .and_then(|s| match &s.kind {
+                    SlotKind::Class(c) => Some(c.course.code.clone()),
+                    _ => None,
+                });
+            let current = state
+                .edits
+                .read()
+                .slot_overrides
+                .iter()
+                .find(|o| o.day == day && o.period == from)
+                .map(|o| o.kind.clone());
+            rsx! {
+                SlotEditorSheet {
+                    slot_label: slot_label(state, day, from, to),
+                    courses,
+                    showing,
+                    current,
+                    on_save: move |kind: Option<SlotOverrideKind>| {
+                        for p in from.0..=to.0 {
+                            state.set_slot_override(&service, day, PeriodNo(p), kind.clone());
+                        }
+                        state.open_sheet(None);
+                        toast.show("Timetable updated", Tone::Success);
+                    },
+                    on_close: close,
+                }
+            }
         }
     }
 }
 
 /// The weekly timetable as each teaching day runs it, without the academic
 /// calendar: what class alerts are set against (empty before it loads).
-fn alert_week(
-    state: crate::features::timetable::state::TimetableState,
-) -> Vec<(Weekday, Vec<ResolvedSlot>)> {
+fn alert_week(state: TimetableState) -> Vec<(Weekday, Vec<ResolvedSlot>)> {
     let load = state.load.read();
     let LoadState::Ready { data, .. } = &*load else {
         return Vec::new();
@@ -208,7 +362,7 @@ fn alert_week(
 struct BatchOpen(Signal<bool>);
 
 /// Split-batch groups of the loaded timetable (empty before it loads).
-fn split_groups(state: crate::features::timetable::state::TimetableState) -> Vec<SplitChoice> {
+fn split_groups(state: TimetableState) -> Vec<SplitChoice> {
     match &*state.load.read() {
         LoadState::Ready { data, .. } => {
             split_choices(&data.entries, &data.courses, &state.edits.read().lab_days)
@@ -293,6 +447,14 @@ fn DayContent() -> Element {
         .as_ref()
         .and_then(|w| w.days.iter().find(|d| d.weekday == selected).cloned());
     let today_tab = current_weekday(now.date, *state.week_start.read());
+    let edited_order = day.as_ref().is_some_and(|d| {
+        state
+            .edits
+            .read()
+            .day_orders
+            .iter()
+            .any(|o| o.date == d.date)
+    });
     let mut batch_open = use_context::<BatchOpen>().0;
     let needs_batch = split_groups(state)
         .iter()
@@ -317,7 +479,44 @@ fn DayContent() -> Element {
             }
         }
         if let Some(day) = day {
-            DayView { day, now, friends: friends() }
+            DayOrderNote {
+                weekday: day.weekday,
+                date: day.date,
+                order: day.order.clone(),
+                edited: edited_order,
+                on_edit: move |date| state.open_sheet(Some(OpenSheet::DayOrder { date })),
+            }
+            {
+                // Slots belong to the weekday whose order this date runs.
+                let order_day = match day.order {
+                    DayOrder::Follows(wd) => wd,
+                    _ => day.weekday,
+                };
+                let date = day.date;
+                let slots = day.slots.clone();
+                rsx! {
+                    DayView {
+                        day,
+                        now,
+                        friends: friends(),
+                        on_edit: move |(from, to): (PeriodNo, PeriodNo)| {
+                            let class = slots.iter().find(|s| s.period.no == from).and_then(|s| match &s.kind {
+                                SlotKind::Class(c) => Some(c.course.code.clone()),
+                                _ => None,
+                            });
+                            let sheet = match class {
+                                Some(course_code) => OpenSheet::CourseNote {
+                                    course_code,
+                                    slot: (order_day, from, to),
+                                },
+                                None => OpenSheet::SlotEditor { day: order_day, from, to },
+                            };
+                            state.open_sheet(Some(sheet));
+                        },
+                        on_day_order: move |()| state.open_sheet(Some(OpenSheet::DayOrder { date })),
+                    }
+                }
+            }
         }
         // The "Pick your lab days" card returns with the lab-days sheet; a
         // button with nowhere to go would just stay on screen.

@@ -10,6 +10,7 @@
 // Lints relaxed: re-exports are unused until every feature is wired.
 #[allow(unused, clippy::all, clippy::pedantic)]
 pub mod layout;
+pub mod motion;
 #[allow(unused, clippy::all, clippy::pedantic)]
 pub mod patterns;
 #[allow(unused, clippy::all, clippy::pedantic)]
@@ -23,6 +24,8 @@ pub mod theme;
 
 #[allow(unused_imports)]
 pub use layout::{Route, Screen, TopBar};
+#[allow(unused_imports)]
+pub use motion::CountUp;
 #[allow(unused_imports)]
 pub use patterns::*;
 #[allow(unused_imports)]

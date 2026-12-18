@@ -21,6 +21,35 @@ pub struct Zone {
     pub area_m2: f64,
 }
 
+/// Snap radius bounds. Outside every building, the nearest named place this
+/// close still counts ("near Canopy"). A floor, not just the GPS accuracy: a
+/// sharp ±3 m fix a few metres outside a building used to snap to nothing and
+/// report the whole campus.
+pub const MIN_SNAP_M: f64 = 30.0;
+pub const MAX_SNAP_M: f64 = 40.0;
+
+/// How far outside an outline a fix with this accuracy still snaps to it.
+pub fn snap_radius(accuracy_m: f64) -> f64 {
+    accuracy_m.clamp(MIN_SNAP_M, MAX_SNAP_M)
+}
+
+impl Zone {
+    /// The campus outline: "somewhere on campus", not a place to pin.
+    pub fn is_campus(&self) -> bool {
+        self.kind == "campus"
+    }
+
+    /// What to call someone's place: the zone name, or "On campus" for the
+    /// outline (its name, the university's, reads like a building).
+    pub fn place_label(&self) -> String {
+        if self.is_campus() {
+            "On campus".to_owned()
+        } else {
+            self.name.clone()
+        }
+    }
+}
+
 /// Every zone on the map, ready for point lookups.
 #[derive(Debug, Clone, Default)]
 pub struct ZoneIndex {
@@ -305,5 +334,31 @@ mod tests {
     #[test]
     fn far_away_is_nowhere() {
         assert!(index().locate(10.80, 79.14, 12.0).is_none());
+    }
+}
+
+#[cfg(test)]
+mod snap_tests {
+    use super::*;
+
+    #[test]
+    fn sharp_gps_still_snaps_to_a_nearby_building() {
+        // The bug: ±3 m GPS a few metres outside a building reported campus.
+        assert_eq!(snap_radius(3.0), MIN_SNAP_M);
+        assert_eq!(snap_radius(35.0), 35.0);
+        assert_eq!(snap_radius(50.0), MAX_SNAP_M);
+    }
+
+    #[test]
+    fn campus_outline_reads_on_campus() {
+        let zone = |kind: &str| Zone {
+            id: "z".into(),
+            name: "Sastra Deemed University".into(),
+            kind: kind.into(),
+            rings: Vec::new(),
+            area_m2: 0.0,
+        };
+        assert_eq!(zone("campus").place_label(), "On campus");
+        assert_eq!(zone("building").place_label(), "Sastra Deemed University");
     }
 }

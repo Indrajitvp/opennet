@@ -13,6 +13,7 @@ use serde::Deserialize;
 use super::places::{fmt_km, Whereabouts};
 use super::sim_sheet::{SimSheet, PLACE_TIP};
 use crate::features::account::use_account;
+use crate::features::campus_map::grid::{GridTracker, GridUpdate, SharedPlace, Spot};
 use crate::features::campus_map::presence::{self, FriendPresence, PresenceError};
 use crate::features::campus_map::sim::{self, Replay, ROUTES, SPEEDS, TICK_S};
 use crate::features::campus_map::tracker::{Fix, TrackerConfig, Update, ZoneTracker};
@@ -132,6 +133,12 @@ pub fn CampusMap() -> Element {
     let mut tracker = use_signal(|| ZoneTracker::new(TrackerConfig::default()));
     // Zone last confirmed from real GPS (what friends may see).
     let mut real_zone = use_signal(|| None::<Option<String>>);
+    // Testing: friends see the simulated position too (off by default).
+    let mut share_sim = use_signal(|| false);
+    // What friends see: the 30 m grid square, sent only when it changes.
+    let mut grid = use_signal(GridTracker::default);
+    // Last usable fix, so turning on "share simulated" can share it at once.
+    let mut last_fix = use_signal(|| None::<(f64, f64, f64)>);
     // Tapped place on the map: (zone id, name).
     let mut selected = use_signal(|| None::<(String, String)>);
 
@@ -140,6 +147,7 @@ pub fn CampusMap() -> Element {
     let mut friends_error = use_signal(|| None::<PresenceError>);
     let mut friends_loaded = use_signal(|| false);
     let mut demo_on = use_signal(|| false);
+    let mut refreshing = use_signal(|| false);
 
     // Developer simulator.
     let mut sim_on = use_signal(|| false);
@@ -208,7 +216,7 @@ pub fn CampusMap() -> Element {
                             continue;
                         }
                         let src = if simulated { "Simulated" } else { "GPS" };
-                        let snap = accuracy.min(TrackerConfig::default().max_snap_m);
+                        let snap = crate::features::campus_map::zones::snap_radius(accuracy);
                         let located = idx.locate(lat, lon, snap);
                         let away_km = located
                             .is_none()
@@ -231,10 +239,26 @@ pub fn CampusMap() -> Element {
                             continue;
                         }
                         status.set(format!("{src} ±{accuracy:.0} m{detail}"));
+                        last_fix.set(Some((lat, lon, accuracy)));
+                        // Friends get the grid square, only when it changes.
+                        // Simulated positions stay on the phone unless the
+                        // tester turned on sharing them.
+                        if !simulated || *share_sim.peek() {
+                            let on_campus = crate::background::campus::on_campus(lat, lon);
+                            if let GridUpdate::Changed(spot) =
+                                grid.write().update(lat, lon, accuracy, on_campus)
+                            {
+                                let code = spot.map(Spot::code);
+                                real_zone.set(Some(code.clone()));
+                                share(code);
+                            }
+                        }
                         if let Update::Changed(id) = update {
+                            // The campus outline is "on campus", not a place.
                             let name = id
                                 .as_deref()
                                 .and_then(|id| idx.get(id))
+                                .filter(|z| !z.is_campus())
                                 .map(|z| z.name.clone());
                             whereabouts.set(match (name, away_km) {
                                 (Some(n), _) => Whereabouts::In(n),
@@ -244,10 +268,6 @@ pub fn CampusMap() -> Element {
                             let js_id = serde_json::to_string(id.as_deref().unwrap_or_default())
                                 .unwrap_or_default();
                             map_call(&format!("highlight({js_id})"));
-                            if !simulated {
-                                real_zone.set(Some(id.clone()));
-                                share(id);
-                            }
                         } else if *whereabouts.peek() == Whereabouts::Locating {
                             whereabouts.set(match away_km {
                                 Some(km) => Whereabouts::Away(Some(km)),
@@ -260,19 +280,23 @@ pub fn CampusMap() -> Element {
         }
     });
 
-    // Friends: poll while the map is open.
+    // Friends: fetched by the poll below and by the refresh button.
+    let fetch_friends = move || async move {
+        if !account.signed_in() || *demo_on.peek() {
+            return;
+        }
+        match presence::friends(account).await {
+            Ok(list) => {
+                friends.set(presence::sorted(list));
+                friends_error.set(None);
+            }
+            Err(e) => friends_error.set(Some(e)),
+        }
+        friends_loaded.set(true);
+    };
     use_future(move || async move {
         loop {
-            if account.signed_in() && !*demo_on.peek() {
-                match presence::friends(account).await {
-                    Ok(list) => {
-                        friends.set(presence::sorted(list));
-                        friends_error.set(None);
-                    }
-                    Err(e) => friends_error.set(Some(e)),
-                }
-                friends_loaded.set(true);
-            }
+            fetch_friends().await;
             tokio::time::sleep(Duration::from_secs(presence::POLL_SECS)).await;
         }
     });
@@ -299,13 +323,22 @@ pub fn CampusMap() -> Element {
             .read()
             .iter()
             .filter_map(|f| {
-                let zone = f.zone_id.as_ref()?;
-                marker_index.get(zone)?;
-                Some(serde_json::json!({
-                    "name": f.name,
-                    "zone": zone,
-                    "ago": f.updated_at.map(|t| presence::ago(t, now)),
-                }))
+                let code = f.zone_id.as_ref()?;
+                let ago = f.updated_at.map(|t| presence::ago(t, now));
+                Some(match SharedPlace::from_code(&marker_index, code)? {
+                    SharedPlace::Spot { lat, lon, label } => serde_json::json!({
+                        "name": f.name, "key": code, "lat": lat, "lon": lon,
+                        "label": label, "ago": ago,
+                    }),
+                    // "On campus" (an older app's campus outline) has no spot
+                    // to pin: a marker at the campus centre would mislead.
+                    SharedPlace::Zone { id, .. } if marker_index.get(&id)?.is_campus() => {
+                        return None
+                    }
+                    SharedPlace::Zone { id, label } => serde_json::json!({
+                        "name": f.name, "key": id, "zone": id, "label": label, "ago": ago,
+                    }),
+                })
             })
             .collect();
         map_call(&format!(
@@ -338,9 +371,14 @@ pub fn CampusMap() -> Element {
             return;
         }
         sim_on.set(on);
+        if !on {
+            // Real GPS takes over; its first fix replaces the shared place.
+            share_sim.set(false);
+        }
         playing.set(false);
         replay.set(None);
         tracker.set(ZoneTracker::new(TrackerConfig::default()));
+        grid.set(GridTracker::default());
         whereabouts.set(Whereabouts::Locating);
         let src = if on { "sim" } else { "gps" };
         map_call(&format!(
@@ -412,6 +450,22 @@ pub fn CampusMap() -> Element {
         }
     };
 
+    // Refresh: send your place again and fetch friends' now.
+    let refresh = move |_| {
+        if *refreshing.peek() {
+            return;
+        }
+        refreshing.set(true);
+        let zone = real_zone.peek().clone();
+        if let Some(zone) = zone {
+            share(zone);
+        }
+        spawn(async move {
+            fetch_friends().await;
+            refreshing.set(false);
+        });
+    };
+
     let fly_to = move |id: String| {
         let js_id = serde_json::to_string(&id).unwrap_or_default();
         map_call(&format!("flyToZone({js_id})"));
@@ -419,10 +473,12 @@ pub fn CampusMap() -> Element {
 
     // ── View ──────────────────────────────────────────────────────────────
     let here = whereabouts();
-    let sharing_line = if sim_on() {
+    let sharing_line = if sim_on() && share_sim() && account.signed_in() {
+        "Simulated position · shared with friends"
+    } else if sim_on() {
         "Simulated position · not shared"
     } else if account.signed_in() {
-        "Only the zone is shared, never coordinates"
+        "Shared to about 10 m, never your exact location"
     } else {
         "Sign in with Google to share with friends"
     };
@@ -460,14 +516,13 @@ pub fn CampusMap() -> Element {
         let place = f
             .zone_id
             .as_deref()
-            .and_then(|id| index.get(id))
-            .map(|z| z.name.clone());
-        let subtitle = match (place, f.updated_at) {
+            .and_then(|code| SharedPlace::from_code(&index, code));
+        let subtitle = match (place.as_ref().map(SharedPlace::label), f.updated_at) {
             (Some(p), Some(t)) => format!("{p} · {}", presence::ago(t, now)),
-            (Some(p), None) => p,
+            (Some(p), None) => p.to_owned(),
             (None, _) => "Not on campus right now".to_string(),
         };
-        let zone = f.zone_id.clone();
+        let zone = place;
         rsx! {
             ListRow {
                 key: "{f.id}",
@@ -475,10 +530,12 @@ pub fn CampusMap() -> Element {
                 subtitle,
                 initial: presence::initial(&f.name),
                 chevron: zone.is_some(),
-                onclick: move |_| {
-                    if let Some(z) = zone.clone() {
-                        fly_to(z);
+                onclick: move |_| match zone.clone() {
+                    Some(SharedPlace::Spot { lat, lon, .. }) => {
+                        map_call(&format!("flyToPoint({lat}, {lon})"));
                     }
+                    Some(SharedPlace::Zone { id, .. }) => fly_to(id),
+                    None => {}
                 },
             }
         }
@@ -496,10 +553,11 @@ pub fn CampusMap() -> Element {
                     onclick: move |_| { navigator().push(Route::MapFriends {}); },
                 }
                 Button {
-                    icon: IconName::Compass,
-                    aria_label: "Locate me",
+                    icon: IconName::Refresh,
+                    aria_label: "Refresh friends",
                     variant: ButtonVariant::Ghost,
-                    onclick: move |_| map_call("recenter()"),
+                    loading: refreshing(),
+                    onclick: refresh,
                 }
             },
         }
@@ -537,7 +595,11 @@ pub fn CampusMap() -> Element {
                     }
                     if sim_on() {
                         div { class: "cm-sim-badge",
-                            Badge { label: "Simulated", tone: Tone::Warning, solid: true }
+                            Badge {
+                                label: if share_sim() { "Sharing simulated" } else { "Simulated" },
+                                tone: Tone::Warning,
+                                solid: true,
+                            }
                         }
                     }
                     div { class: "cm-fabs",
@@ -572,9 +634,16 @@ pub fn CampusMap() -> Element {
                     signed_in: account.signed_in() || demo_on(),
                     loaded: friends_loaded() || demo_on(),
                     empty: friends.read().is_empty(),
-                    error: friends_error.read().as_ref().map(PresenceError::message),
+                    error: friends_error.read().as_ref().map(|e| match e {
+                        // A missed poll is not news when there is a list to show.
+                        PresenceError::Network(_) if !friends.read().is_empty() => {
+                            "Couldn't update just now. Showing the last places friends shared."
+                                .to_owned()
+                        }
+                        e => e.message(),
+                    }),
                 }
-                if cfg!(debug_assertions) {
+                if super::sim_sheet::simulator_enabled() {
                     Section { title: "Developer",
                         Card { padded: false,
                             ListRow {
@@ -611,6 +680,28 @@ pub fn CampusMap() -> Element {
                 progress,
                 demo_on: demo_on(),
                 on_demo: toggle_demo,
+                share_sim: share_sim(),
+                on_share_sim: move |on: bool| {
+                    share_sim.set(on);
+                    if on {
+                        // Share where the simulator has you now.
+                        let fix = *last_fix.peek();
+                        if let Some((lat, lon, acc)) = fix {
+                            let mut fresh = GridTracker::default();
+                            let on_campus = crate::background::campus::on_campus(lat, lon);
+                            if let GridUpdate::Changed(spot) = fresh.update(lat, lon, acc, on_campus) {
+                                let code = spot.map(Spot::code);
+                                real_zone.set(Some(code.clone()));
+                                share(code);
+                            }
+                            grid.set(fresh);
+                        }
+                    } else if *sim_on.peek() {
+                        // Friends stop seeing the fake place at once.
+                        real_zone.set(None);
+                        share(None);
+                    }
+                },
             }
         }
     }

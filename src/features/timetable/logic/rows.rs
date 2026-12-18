@@ -1,7 +1,7 @@
 //! Display rows for one day: consecutive periods of the same class (a lab
 //! block) or of free time collapse into a single row; lunch stands alone.
 
-use crate::features::timetable::model::{ClockTime, DaySchedule, PeriodNo, SlotKind};
+use crate::features::timetable::model::{ClockTime, DaySchedule, PeriodNo, SlotKind, SlotSource};
 
 /// What a row shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -12,6 +12,8 @@ pub enum RowKind {
         faculty: Option<String>,
         note: Option<String>,
         is_lab: bool,
+        /// The student changed this slot (weekly override).
+        edited: bool,
     },
     Free,
     Lunch,
@@ -50,6 +52,7 @@ pub fn day_rows(day: &DaySchedule) -> Vec<DayRow> {
                 faculty: c.faculty.clone(),
                 note: c.note.clone(),
                 is_lab: c.is_lab,
+                edited: c.source == SlotSource::UserOverride,
             },
             SlotKind::Lunch => RowKind::Lunch,
             SlotKind::Free => RowKind::Free,

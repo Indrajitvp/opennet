@@ -1,6 +1,6 @@
 [package]
 name = "opennet"
-version = "1.0.3"
+version = "1.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "Open-source SASTRA student app built on sastrakit."
@@ -36,6 +36,11 @@ qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 # Timer for the map's route replay and the sastrakit event channel; already in the tree via dioxus-desktop's runtime.
 # `rt`: the background jobs' own runtime (src/background: JNI on Android, `--bg` on desktop).
 tokio = { version = "1", default-features = false, features = ["time", "sync", "rt"] }
+
+[features]
+# The last update of the old Android package (com.example.Opennet): one
+# "opennet moved" screen and no background work. See src/farewell.rs.
+farewell = []
 
 [dev-dependencies]
 # Async tests (the app's own tokio build has no runtime; dioxus drives futures).

@@ -3,9 +3,7 @@
 
 use sastrakit::{Freshness, Resource, Sastrakit, SyncOptions};
 
-use super::model::{
-    AttendanceRecord, AttendanceSnapshot, CumulativeMonth, DayRecord, Target, ViewMode,
-};
+use super::model::{AttendanceRecord, DayRecord, Target, ViewMode};
 
 /// Error surfaced to the UI (maps to banner copy).
 #[derive(Clone, Debug, PartialEq)]
@@ -14,21 +12,6 @@ pub enum AttendanceError {
     Network(String), // transport failure; keep showing cached snapshot
     Parse(String),   // portal markup changed
     NotAvailable,    // portal says "details not found" (start of semester)
-}
-
-/// Builds a snapshot from an already-fetched `sastrakit::Sastrakit`
-/// (attendance + absent_hours); `days`/`cumulative` stay empty until sastrakit grows them.
-pub fn snapshot_from_portal(
-    data: &sastrakit::Sastrakit,
-    fetched_at_unix: i64,
-) -> AttendanceSnapshot {
-    AttendanceSnapshot {
-        courses: data.attendance_summary().unwrap_or_default(),
-        absent_hours: data.attendance_logs().unwrap_or_default(),
-        days: Vec::new(),
-        cumulative: Vec::new(),
-        fetched_at_unix: Some(fetched_at_unix),
-    }
 }
 
 /// Cached hour-wise grid from sastrakit's local store (no network), one
@@ -66,23 +49,6 @@ pub(crate) fn timetable_week(
     Some(week.days)
 }
 
-/// Fetches the monthly cumulative table. MISSING FROM SASTRAKIT.
-pub async fn fetch_cumulative(
-    session: &sastrakit::Sastrakit,
-) -> Result<Vec<CumulativeMonth>, AttendanceError> {
-    todo!()
-}
-
-/// Loads the last snapshot from on-device cache (shown instantly / offline).
-pub fn load_cached_snapshot() -> Option<AttendanceSnapshot> {
-    todo!()
-}
-
-/// Persists the snapshot after a successful refresh.
-pub fn save_cached_snapshot(snapshot: &AttendanceSnapshot) {
-    todo!()
-}
-
 const TARGET_FILE: &str = "attendance-target";
 
 /// Whole percent from the saved file; junk or out-of-range text is ignored.
@@ -116,14 +82,37 @@ pub fn save_target(target: Target) {
     }
 }
 
-/// Loads the last chosen list mode.
+const VIEW_FILE: &str = "attendance-view";
+
+/// "course" / "hour" in the saved file; anything else is the default.
+fn parse_view_mode(text: &str) -> ViewMode {
+    match text.trim() {
+        "hour" => ViewMode::Hourwise,
+        _ => ViewMode::Coursewise,
+    }
+}
+
+/// Loads the last chosen list mode (course-wise by default).
 pub fn load_view_mode() -> ViewMode {
-    todo!()
+    crate::ui::theme::prefs::data_dir()
+        .and_then(|dir| std::fs::read_to_string(dir.join(VIEW_FILE)).ok())
+        .map_or_else(ViewMode::default, |text| parse_view_mode(&text))
 }
 
 /// Saves the chosen list mode.
 pub fn save_view_mode(mode: ViewMode) {
-    todo!()
+    let Some(dir) = crate::ui::theme::prefs::data_dir() else {
+        return;
+    };
+    let value = match mode {
+        ViewMode::Coursewise => "course",
+        ViewMode::Hourwise => "hour",
+    };
+    let result =
+        std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(dir.join(VIEW_FILE), value));
+    if let Err(e) = result {
+        log::warn!("attendance: could not save the list mode: {e}");
+    }
 }
 
 /// How the last attempt to refresh course-wise attendance went.
@@ -187,6 +176,13 @@ fn map_error(e: sastrakit::Error) -> AttendanceError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn view_mode_file_parses() {
+        assert_eq!(parse_view_mode("hour\n"), ViewMode::Hourwise);
+        assert_eq!(parse_view_mode("course"), ViewMode::Coursewise);
+        assert_eq!(parse_view_mode("junk"), ViewMode::Coursewise);
+    }
 
     #[test]
     fn target_file_parses_whole_percent_and_rejects_junk() {

@@ -8,7 +8,7 @@
 pub mod logic; // pure attendance math (percentages, bunks, recovery, summaries)
 pub mod model; // domain types layered on top of sastrakit's AttendanceRecord
 pub mod service; // fetch from sastrakit, cache, load/save local settings
-pub mod state; // reactive screen state shared through Dioxus context
+pub mod state; // load lifecycle shared by the attendance screens
 pub mod ui; // screen + sections
 
 pub mod bunk_planner; // semester-wide bunk budget from academic calendar + timetable

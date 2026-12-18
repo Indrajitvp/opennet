@@ -76,16 +76,6 @@ pub fn skips_over_limit(present: u32, total: u32, target: Target) -> u32 {
     u32::try_from(absent.saturating_sub(allowed)).unwrap_or(u32::MAX)
 }
 
-/// Percentage after skipping `skip` more classes (what-if slider).
-pub fn percent_after_skipping(present: u32, total: u32, skip: u32) -> Option<f32> {
-    todo!()
-}
-
-/// Percentage after attending `attend` more classes (what-if slider).
-pub fn percent_after_attending(present: u32, total: u32, attend: u32) -> Option<f32> {
-    todo!()
-}
-
 /// Safe / Caution / Below from the bunk margin, with one shared threshold for every card.
 pub fn standing(present: u32, total: u32, target: Target) -> Standing {
     if !meets_target(present, total, target) {
@@ -184,6 +174,17 @@ pub fn adjust_courses(courses: &[AttendanceRecord], days: &[DayRecord]) -> Vec<C
         .map(|r| normalize_course_code(&r.course_code))
         .collect();
     for cell in days.iter().flat_map(|d| d.hours.iter()) {
+        let is_od = cell.portal_od || cell.override_kind == HourOverride::Od;
+        if is_od {
+            if let Some(i) = cell
+                .course_code
+                .as_deref()
+                .map(normalize_course_code)
+                .and_then(|code| codes.iter().position(|c| *c == code))
+            {
+                views[i].od += 1;
+            }
+        }
         let (dp, da, dt) = override_delta(cell);
         if (dp, da, dt) == (0, 0, 0) {
             continue;
@@ -215,6 +216,7 @@ pub fn unadjusted_courses(courses: &[AttendanceRecord]) -> Vec<CourseView> {
             absent: r.absent_hours,
             total: r.total_hours,
             percent: percent(r.present_hours, r.total_hours),
+            od: 0,
         })
         .collect()
 }
@@ -262,15 +264,6 @@ pub fn course_absences(days: &[DayRecord], course_code: &str) -> Vec<DayRecord> 
     out
 }
 
-/// Groups sastrakit absent-hour rows by date (newest first) for the absent-dates sheet;
-/// optionally restricted to one course code.
-pub fn group_absent_hours<'a>(
-    rows: &'a [AbsentHourRecord],
-    course: Option<&str>,
-) -> Vec<(LocalDate, Vec<&'a AbsentHourRecord>)> {
-    todo!()
-}
-
 /// Portal hour symbol -> status. Only `P` and `A` have been seen on the portal;
 /// any other symbol is treated as "no class" rather than guessed.
 pub fn hour_status_from_portal(symbol: &str) -> HourStatus {
@@ -279,6 +272,11 @@ pub fn hour_status_from_portal(symbol: &str) -> HourStatus {
         "A" => HourStatus::Absent,
         _ => HourStatus::NotScheduled,
     }
+}
+
+/// True for the portal's on-duty symbol (`OD`).
+pub fn is_portal_od(symbol: &str) -> bool {
+    symbol.trim().eq_ignore_ascii_case("OD")
 }
 
 /// sastrakit's date type -> the app's `LocalDate`.
@@ -316,10 +314,15 @@ pub fn days_from_logs(rows: &[AbsentHourRecord]) -> Vec<DayRecord> {
             let hours = (1..=max_period)
                 .map(|p| {
                     let row = day_rows.iter().find(|r| r.period_no == p);
-                    let raw = row.map_or(HourStatus::NotScheduled, |r| {
-                        hour_status_from_portal(&r.status)
-                    });
+                    // OD (on duty) counts as present, as on the portal.
+                    let portal_od = row.is_some_and(|r| is_portal_od(&r.status));
+                    let raw = match row {
+                        Some(_) if portal_od => HourStatus::Present,
+                        Some(r) => hour_status_from_portal(&r.status),
+                        None => HourStatus::NotScheduled,
+                    };
                     HourCell {
+                        portal_od,
                         period: crate::features::timetable::model::PeriodNo(p),
                         raw,
                         effective: raw, // overrides come later (overrides feature)
@@ -338,12 +341,6 @@ pub fn days_from_logs(rows: &[AbsentHourRecord]) -> Vec<DayRecord> {
             }
         })
         .collect()
-}
-
-/// Parses the portal date strings seen so far ("dd-mm-yyyy", "dd-Mon-yyyy",
-/// "yyyy-mm-dd", optional "|Day" suffix) into a `LocalDate`.
-pub fn parse_portal_date(s: &str) -> Option<LocalDate> {
-    todo!()
 }
 
 /// Fills each hour's course code / name / start time from the resolved
@@ -571,6 +568,7 @@ mod tests {
     fn adjust_courses_applies_marks_to_the_right_course() {
         use HourStatus::{Absent, NotScheduled, Present};
         let marked = |raw, kind, code: &str| HourCell {
+            portal_od: false,
             override_kind: kind,
             course_code: Some(code.into()),
             ..cell(1, raw, raw)
@@ -595,6 +593,38 @@ mod tests {
     }
 
     #[test]
+    fn od_hours_are_counted_per_course() {
+        use HourStatus::{Absent, Present};
+        let od = |portal: bool, kind, code: &str| HourCell {
+            portal_od: portal,
+            override_kind: kind,
+            course_code: Some(code.into()),
+            ..cell(1, if portal { Present } else { Absent }, Present)
+        };
+        let courses = [course("CSE301", 8, 2), course("MAT201", 10, 0)];
+        let days = [day(vec![
+            od(true, O::None, "CSE301"),  // posted by the portal
+            od(true, O::None, "cse 301"), // same course, other spelling
+            od(false, O::Od, "MAT201"),   // the student's own OD mark
+            od(true, O::None, "XYZ999"),  // unknown course: ignored
+        ])];
+        let v = adjust_courses(&courses, &days);
+        assert_eq!((v[0].od, v[1].od), (2, 1));
+        // A portal OD is already in the portal's numbers: no change there.
+        assert_eq!((v[0].present, v[0].total), (8, 10));
+    }
+
+    #[test]
+    fn portal_od_symbol_counts_as_present() {
+        let days = days_from_logs(&[log((2026, 12, 4), 1, "OD", Some("CSE301"))]);
+        let h = &days[0].hours[0];
+        assert!(h.portal_od);
+        assert_eq!(h.raw, HourStatus::Present);
+        assert!(is_portal_od(" od "));
+        assert!(!is_portal_od("P"));
+    }
+
+    #[test]
     fn no_marks_means_portal_numbers() {
         let courses = [course("CSE301", 8, 2)];
         assert_eq!(adjust_courses(&courses, &[]), unadjusted_courses(&courses));
@@ -604,6 +634,7 @@ mod tests {
     fn override_deltas_follow_the_table() {
         use HourStatus::{Absent, NotScheduled, Present};
         let with = |raw, kind| HourCell {
+            portal_od: false,
             override_kind: kind,
             ..cell(1, raw, raw)
         };
@@ -620,6 +651,7 @@ mod tests {
     // day_totals
     fn cell(period: u8, raw: HourStatus, effective: HourStatus) -> HourCell {
         HourCell {
+            portal_od: false,
             period: crate::features::timetable::model::PeriodNo(period),
             raw,
             effective,

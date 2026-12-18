@@ -108,8 +108,10 @@ fn gesture_js(id: &str) -> String {
     ind.style.opacity = String(p);
     if (animate) settle = setTimeout(clear, 220);
   }};
-  const begin = (y) => {{
-    start = (el.scrollTop <= 0.5 && !el.dataset.refreshing) ? y : null;
+  // A popup (sheet) sits inside the screen's tree: its drags are not pulls.
+  const inSheet = (t) => !!(t && t.closest && t.closest('.ui-sheet__scrim'));
+  const begin = (y, target) => {{
+    start = (el.scrollTop <= 0.5 && !el.dataset.refreshing && !inSheet(target)) ? y : null;
     off = 0;
   }};
   const move = (y) => {{
@@ -128,12 +130,12 @@ fn gesture_js(id: &str) -> String {
     if (pulled) trigger.click();
   }};
   el.addEventListener('touchstart', (e) => {{
-    if (e.touches.length === 1) begin(e.touches[0].clientY); else start = null;
+    if (e.touches.length === 1) begin(e.touches[0].clientY, e.target); else start = null;
   }}, {{ passive: true }});
   el.addEventListener('touchmove', (e) => move(e.touches[0].clientY), {{ passive: true }});
   el.addEventListener('touchend', end, {{ passive: true }});
   el.addEventListener('touchcancel', end, {{ passive: true }});
-  el.addEventListener('mousedown', (e) => {{ if (e.button === 0) begin(e.clientY); }});
+  el.addEventListener('mousedown', (e) => {{ if (e.button === 0) begin(e.clientY, e.target); }});
   window.addEventListener('mousemove', (e) => move(e.clientY));
   window.addEventListener('mouseup', end);
 }})();"#,

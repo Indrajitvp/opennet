@@ -32,6 +32,8 @@ pub extern "system" fn Java_dev_dioxus_main_NativeBg_run<'l>(
     };
     let (kind, arg) = (read(&mut env, &kind), read(&mut env, &arg));
     let notices = match Job::parse(&kind, &arg) {
+        // The farewell build only says that the app moved (once).
+        Some(_) if cfg!(feature = "farewell") => crate::farewell::background_notices(),
         Some(job) => runtime().map_or_else(Vec::new, |rt| rt.block_on(jobs::run(job))),
         None => {
             log::warn!("background: unknown job {kind:?}");

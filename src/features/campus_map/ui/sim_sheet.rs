@@ -1,14 +1,42 @@
 //! Developer sheet: simulated location (teleport, route replay) and demo
-//! friends, for trying the map away from campus. Simulated fixes never leave
-//! the device.
+//! friends, for trying the map away from campus. Simulated fixes stay on the
+//! device unless "Share with friends" is on (for testing friends' view).
 
 use dioxus::prelude::*;
 
 use crate::features::campus_map::sim::{ROUTES, SPEEDS};
 use crate::ui::primitives::{
-    Button, ButtonVariant, Sheet, Stack, TabItem, Tabs, TabsVariant, Text, TextVariant,
+    Button, ButtonVariant, Sheet, Stack, Switch, TabItem, Tabs, TabsVariant, Text, TextVariant,
 };
 use crate::ui::theme::Space;
+
+/// Marker file: Settings → Developer tools turned the simulator on (release
+/// builds hide it otherwise; debug builds always show it).
+const ENABLED_FILE: &str = "dev-simulator";
+
+/// Whether the map shows "Location simulator".
+pub fn simulator_enabled() -> bool {
+    cfg!(debug_assertions)
+        || crate::ui::theme::prefs::data_dir().is_some_and(|d| d.join(ENABLED_FILE).exists())
+}
+
+/// Turns the map's simulator entry on or off (Settings → Developer tools).
+pub fn set_simulator_enabled(on: bool) {
+    let Some(dir) = crate::ui::theme::prefs::data_dir() else {
+        return;
+    };
+    let path = dir.join(ENABLED_FILE);
+    let result = if on {
+        std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, b"1"))
+    } else if path.exists() {
+        std::fs::remove_file(&path)
+    } else {
+        Ok(())
+    };
+    if let Err(e) = result {
+        log::warn!("map: could not save the simulator switch: {e}");
+    }
+}
 
 /// Desktop: a click places you. Phone: a tap pans, so it is a long-press.
 pub const PLACE_TIP: &str = if cfg!(any(target_os = "android", target_os = "ios")) {
@@ -37,6 +65,9 @@ pub fn SimSheet(
     progress: String,
     demo_on: bool,
     on_demo: EventHandler<()>,
+    /// Friends see the simulated position too.
+    share_sim: bool,
+    on_share_sim: EventHandler<bool>,
 ) -> Element {
     let source_items = vec![
         TabItem {
@@ -68,7 +99,18 @@ pub fn SimSheet(
                         onchange: move |k: String| on_source.call(k == "sim"),
                     }
                     Text { variant: TextVariant::Caption,
-                        "{PLACE_TIP} Simulated positions are never shared with friends."
+                        "{PLACE_TIP} Simulated positions stay on this phone unless you share them below."
+                    }
+                    Switch {
+                        checked: share_sim,
+                        label: "Share simulated position with friends",
+                        disabled: !sim_on,
+                        onchange: move |on| on_share_sim.call(on),
+                    }
+                    if share_sim && sim_on {
+                        Text { variant: TextVariant::Caption,
+                            "Friends see the place you set here, as if you were there. Turn it off when you're done testing."
+                        }
                     }
                 }
                 Stack { gap: Space::Sm,

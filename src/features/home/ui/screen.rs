@@ -23,9 +23,6 @@ use crate::ui::primitives::{
 use crate::ui::theme::Space;
 use crate::ui::{Banner, LinkGrid, LinkTile, Tone};
 
-/// Default attendance target (the saved-target loader is not implemented yet).
-const TARGET: Target = Target(75);
-
 /// Home tab root. Pull-to-refresh force-syncs every sastrakit resource, then
 /// remounts the content so the cache-first reads re-run.
 #[component]
@@ -94,7 +91,7 @@ fn HomeContent(refreshing: bool, on_refresh: EventHandler<()>) -> Element {
         } else {
             link("hostel", "Hostel", IconName::Building)
         },
-        link("syllabus", "Syllabus", IconName::Book),
+        link("courses", "Courses", IconName::Book),
         link("marks", "Internal marks", IconName::FileText),
     ];
 
@@ -125,7 +122,7 @@ fn HomeContent(refreshing: bool, on_refresh: EventHandler<()>) -> Element {
                         "calendar" => Route::Calendar {},
                         "hostel" => Route::Hostel {},
                         "exams" => Route::Exams {},
-                        "syllabus" => Route::Curriculum {},
+                        "courses" => Route::Courses {},
                         _ => Route::Marks {},
                     };
                     navigator().push(route);
@@ -233,7 +230,11 @@ fn AttendanceCard() -> Element {
             }
         };
     };
-    let tone = standing_tone(att_logic::standing(summary.present, summary.total, TARGET));
+    let tone = standing_tone(att_logic::standing(
+        summary.present,
+        summary.total,
+        att_service::load_target(),
+    ));
     rsx! {
         {banner}
         Card { onclick: open,

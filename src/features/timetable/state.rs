@@ -9,7 +9,7 @@ use super::logic::{
 };
 use super::model::{
     BellSchedule, CalendarDay, LabChoice, LabDayPreference, LocalDate, LocalDateTime, NowStatus,
-    PeriodNo, ReminderSettings, SlotOverrideKind, Timetable, UserEdits, ViewMode, WeekSchedule,
+    PeriodNo, SlotOverride, SlotOverrideKind, Timetable, UserEdits, ViewMode, WeekSchedule,
     Weekday,
 };
 use super::service::{local_now, TimetableError, TimetableService};
@@ -34,11 +34,22 @@ pub enum LoadState {
 /// Which bottom sheet is open, if any.
 #[derive(Clone, Debug, PartialEq)]
 pub enum OpenSheet {
-    SlotEditor { day: Weekday, period: PeriodNo },
-    CourseNote { course_code: String },
-    LabDays,
-    DayOrder { date: LocalDate },
-    Reminders,
+    /// Change a weekly slot. `day` is the weekday whose order the slot
+    /// belongs to (a Saturday following Wednesday edits Wednesday).
+    /// `from..=to`: a lab block changes as one.
+    SlotEditor {
+        day: Weekday,
+        from: PeriodNo,
+        to: PeriodNo,
+    },
+    /// A class's note; `slot` is where it was tapped (for "Change class").
+    CourseNote {
+        course_code: String,
+        slot: (Weekday, PeriodNo, PeriodNo),
+    },
+    DayOrder {
+        date: LocalDate,
+    },
 }
 
 /// All signals for the feature; provided once via context by the screen.
@@ -257,25 +268,42 @@ impl TimetableState {
         period: PeriodNo,
         kind: Option<SlotOverrideKind>,
     ) {
-        todo!()
+        {
+            let mut edits = self.edits.write();
+            edits
+                .slot_overrides
+                .retain(|o| !(o.day == day && o.period == period));
+            if let Some(kind) = kind {
+                edits
+                    .slot_overrides
+                    .push(SlotOverride { day, period, kind });
+            }
+        }
+        self.persist(service);
     }
 
-    /// Saves lab day preferences; persists edits and reschedules reminders.
+    /// Saves lab day preferences; persists edits.
     pub fn set_lab_days(mut self, service: &TimetableService, prefs: Vec<LabDayPreference>) {
         self.edits.write().lab_days = prefs;
-        if let Err(e) = service.save_edits(&self.edits.peek()) {
-            log::warn!("timetable: cannot save the batch choice: {e:?}");
-        }
+        self.persist(service);
     }
 
-    /// Sets/clears a per-date day order correction.
+    /// Sets/clears a per-date day order correction (`None` = use the
+    /// academic calendar again).
     pub fn set_day_order(
         mut self,
         service: &TimetableService,
         date: LocalDate,
         order: Option<super::model::DayOrder>,
     ) {
-        todo!()
+        {
+            let mut edits = self.edits.write();
+            edits.day_orders.retain(|d| d.date != date);
+            if let Some(order) = order {
+                edits.day_orders.push(CalendarDay { date, order });
+            }
+        }
+        self.persist(service);
     }
 
     /// Sets/clears the note for a course (sanitised in logic).
@@ -285,12 +313,20 @@ impl TimetableState {
         course_code: String,
         note: String,
     ) {
-        todo!()
+        {
+            let mut edits = self.edits.write();
+            match super::logic::sanitize_note(&note) {
+                Some(note) => edits.course_notes.insert(course_code, note),
+                None => edits.course_notes.remove(&course_code),
+            };
+        }
+        self.persist(service);
     }
 
-    /// Updates reminder settings and re-plans notifications.
-    pub fn set_reminders(mut self, service: &TimetableService, settings: ReminderSettings) {
-        todo!()
+    fn persist(self, service: &TimetableService) {
+        if let Err(e) = service.save_edits(&self.edits.peek()) {
+            log::warn!("timetable: cannot save your changes: {e:?}");
+        }
     }
 
     /// Opens/closes a sheet.

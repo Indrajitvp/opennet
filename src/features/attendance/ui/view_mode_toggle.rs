@@ -12,7 +12,6 @@ fn key(mode: ViewMode) -> &'static str {
     }
 }
 
-// TODO(attendance): persist via service::save_view_mode.
 /// Pill tabs bound to `mode`.
 #[component]
 pub fn ViewModeToggle(mode: ViewMode, onchange: EventHandler<ViewMode>) -> Element {

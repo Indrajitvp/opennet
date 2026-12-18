@@ -3,10 +3,12 @@
 //! One circle around every mapped place (college, hostels, grounds), computed
 //! from the bundled zone data, so it follows the map without hard-coded
 //! coordinates. Android watches it; inside it, location updates are turned
-//! into a zone id the same way the map screen does.
+//! into a grid spot (`campus_map::grid`), sent only when the 30 m square
+//! changes, like the map screen does.
 
 use serde::Serialize;
 
+use crate::features::campus_map::grid::Spot;
 use crate::features::campus_map::zones::{Match, ZoneIndex};
 
 const CAMPUS_GEOJSON: &str = include_str!(concat!(env!("OUT_DIR"), "/campus.geojson"));
@@ -16,8 +18,6 @@ const M_PER_DEG_LAT: f64 = 111_320.0;
 const MARGIN_M: f64 = 150.0;
 /// Fixes less accurate than this are ignored (same as the map's tracker).
 pub const MAX_ACCURACY_M: f64 = 50.0;
-/// How far outside an outline a fix still snaps to it.
-const SNAP_M: f64 = 15.0;
 
 /// A circle on the ground.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -27,19 +27,77 @@ pub struct Circle {
     pub radius_m: f64,
 }
 
-fn index() -> ZoneIndex {
-    ZoneIndex::from_geojson(CAMPUS_GEOJSON).unwrap_or_default()
+/// The bundled zones, parsed once per process.
+fn index() -> &'static ZoneIndex {
+    static INDEX: std::sync::OnceLock<ZoneIndex> = std::sync::OnceLock::new();
+    INDEX.get_or_init(|| ZoneIndex::from_geojson(CAMPUS_GEOJSON).unwrap_or_default())
 }
 
 /// The smallest-ish circle (bounding-box centre) holding every mapped point,
-/// plus [`MARGIN_M`].
+/// plus [`MARGIN_M`]. Computed once per process.
 pub fn geofence() -> Circle {
-    bounding_circle(
-        index()
-            .zones()
-            .iter()
-            .flat_map(|z| z.rings().iter().flatten().copied()),
-    )
+    static FENCE: std::sync::OnceLock<Circle> = std::sync::OnceLock::new();
+    *FENCE.get_or_init(|| {
+        bounding_circle(
+            index()
+                .zones()
+                .iter()
+                .flat_map(|z| z.rings().iter().flatten().copied()),
+        )
+    })
+}
+
+/// Inside the campus circle.
+pub fn on_campus(lat: f64, lon: f64) -> bool {
+    let fence = geofence();
+    distance_m(&fence, lat, lon) <= fence.radius_m
+}
+
+/// The grid spot to share for a fix (see `campus_map::grid`): `None` when
+/// too inaccurate to say, `Some(None)` off campus.
+#[allow(clippy::option_option)] // ignore / clear / spot
+pub fn grid_spot(lat: f64, lon: f64, accuracy_m: f64) -> Option<Option<Spot>> {
+    if !(accuracy_m.is_finite() && accuracy_m <= MAX_ACCURACY_M) {
+        return None;
+    }
+    Some(on_campus(lat, lon).then(|| Spot::at(lat, lon)))
+}
+
+/// What the background last sent, kept between job processes so it only
+/// sends when the square changes (and a heartbeat).
+const LAST_SENT_FILE: &str = "presence-last.json";
+
+#[derive(Serialize, serde::Deserialize)]
+struct LastSent {
+    code: Option<String>,
+    at: i64,
+}
+
+/// `(code, unix secs)` of the last background send, if any.
+pub fn last_sent() -> Option<(Option<String>, i64)> {
+    let dir = crate::ui::theme::prefs::data_dir()?;
+    let text = std::fs::read_to_string(dir.join(LAST_SENT_FILE)).ok()?;
+    let last: LastSent = serde_json::from_str(&text).ok()?;
+    Some((last.code, last.at))
+}
+
+/// Remembers a successful background send.
+pub fn save_last_sent(code: Option<&str>, at: i64) {
+    let Some(dir) = crate::ui::theme::prefs::data_dir() else {
+        return;
+    };
+    let last = LastSent {
+        code: code.map(str::to_owned),
+        at,
+    };
+    let Ok(json) = serde_json::to_string(&last) else {
+        return;
+    };
+    if let Err(e) =
+        std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(dir.join(LAST_SENT_FILE), json))
+    {
+        log::warn!("background: could not save the last shared place: {e}");
+    }
 }
 
 /// Circle around `(lon, lat)` points; a 1 km circle at (0, 0) for none.
@@ -85,26 +143,14 @@ pub enum Whereabouts {
     Zone(Option<String>),
 }
 
-impl Whereabouts {
-    /// What to share: `None` = leave the shared zone as it is,
-    /// `Some(None)` = clear it, `Some(Some(id))` = this zone.
-    #[allow(clippy::option_option)] // exactly those three cases
-    pub fn to_share(&self) -> Option<Option<&str>> {
-        match self {
-            Self::Unknown => None,
-            Self::OffCampus => Some(None),
-            Self::Zone(zone) => Some(zone.as_deref()),
-        }
-    }
-}
-
 fn distance_m(a: &Circle, lat: f64, lon: f64) -> f64 {
     let m_per_deg_lon = M_PER_DEG_LAT * a.lat.to_radians().cos();
     ((lat - a.lat) * M_PER_DEG_LAT).hypot((lon - a.lon) * m_per_deg_lon)
 }
 
 /// Zone for one fix: smallest outline containing it, else the nearest within
-/// [`SNAP_M`]; the campus outline itself counts as "no named place".
+/// [`snap_radius`](crate::features::campus_map::zones::snap_radius); the campus
+/// outline itself counts as "no named place".
 pub fn whereabouts(lat: f64, lon: f64, accuracy_m: f64) -> Whereabouts {
     if !(accuracy_m.is_finite() && accuracy_m <= MAX_ACCURACY_M) {
         return Whereabouts::Unknown;
@@ -113,12 +159,18 @@ pub fn whereabouts(lat: f64, lon: f64, accuracy_m: f64) -> Whereabouts {
         return Whereabouts::OffCampus;
     }
     let index = index();
-    let zone = index.locate(lat, lon, SNAP_M).and_then(|m| {
-        let z = match m {
-            Match::Inside(z) | Match::Near(z, _) => z,
-        };
-        (z.kind != "campus").then(|| z.id.clone())
-    });
+    let zone = index
+        .locate(
+            lat,
+            lon,
+            crate::features::campus_map::zones::snap_radius(accuracy_m),
+        )
+        .and_then(|m| {
+            let z = match m {
+                Match::Inside(z) | Match::Near(z, _) => z,
+            };
+            (z.kind != "campus").then(|| z.id.clone())
+        });
     Whereabouts::Zone(zone)
 }
 
@@ -150,12 +202,19 @@ mod tests {
     #[test]
     fn far_away_is_off_campus_and_centre_is_on() {
         assert_eq!(whereabouts(0.0, 0.0, 10.0), Whereabouts::OffCampus);
-        assert_eq!(Whereabouts::OffCampus.to_share(), Some(None));
         let c = geofence();
         assert!(matches!(
             whereabouts(c.lat, c.lon, 10.0),
             Whereabouts::Zone(_)
         ));
-        assert_eq!(Whereabouts::Unknown.to_share(), None);
+        assert!(on_campus(c.lat, c.lon) && !on_campus(0.0, 0.0));
+    }
+
+    #[test]
+    fn grid_spot_ignores_bad_fixes_and_clears_off_campus() {
+        let c = geofence();
+        assert_eq!(grid_spot(c.lat, c.lon, 200.0), None);
+        assert_eq!(grid_spot(0.0, 0.0, 10.0), Some(None));
+        assert!(matches!(grid_spot(c.lat, c.lon, 10.0), Some(Some(_))));
     }
 }

@@ -19,7 +19,6 @@ pub fn marks_note(od: u32, absent: u32) -> Option<String> {
     (!parts.is_empty()).then(|| format!("Numbers include your {}.", parts.join(" and ")))
 }
 
-// TODO(attendance): session-expired sign-in banner.
 /// Warning shown above cached data when the last refresh failed, and a note
 /// when the numbers include the student's own marks (never changed silently).
 #[component]
