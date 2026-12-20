@@ -192,7 +192,7 @@ pub fn MapFriendsScreen() -> Element {
         let subtitle = match (place, f.updated_at) {
             (Some(p), Some(t)) => format!("{p} · {}", presence::ago(t, now)),
             (Some(p), None) => p,
-            (None, _) => "Not on campus right now".to_owned(),
+            (None, _) => presence::no_place_label(&f).to_owned(),
         };
         let name = if f.name.is_empty() {
             "Friend".to_owned()

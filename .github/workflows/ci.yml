@@ -4,6 +4,8 @@ on:
   push:
     branches: [master, main]
   pull_request:
+  # `just ci`: check any pushed branch without opening a pull request.
+  workflow_dispatch:
 
 permissions:
   contents: read

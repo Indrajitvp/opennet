@@ -18,6 +18,7 @@
 //!   desktop account and prints what the phone would show.
 
 pub mod campus;
+pub mod campus_health;
 pub mod class_alerts;
 pub mod daily;
 pub mod exam_alerts;

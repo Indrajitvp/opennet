@@ -181,8 +181,13 @@ pub fn CampusMap() -> Element {
                 "glyphs": base64::engine::general_purpose::STANDARD.encode(LABEL_GLYPHS),
                 "simulateTaps": SIMULATE_TAPS,
             });
-            let mut ev = document::eval(&format!(
-                "{MAP_JS}\nawait window.opennetMap.start(dioxus, {CAMPUS_GEOJSON}, {opts});"
+            // Dev builds may draw a live map from a URL (Developer tools).
+            let live = crate::features::campus_map::live::url();
+            let mut ev = document::eval(&crate::features::campus_map::live::map_script(
+                live.as_deref(),
+                MAP_JS,
+                CAMPUS_GEOJSON,
+                &opts.to_string(),
             ));
             loop {
                 let raw = match ev.recv::<serde_json::Value>().await {
@@ -443,6 +448,7 @@ pub fn CampusMap() -> Element {
                         avatar_url: None,
                         zone_id: Some(z.id.clone()),
                         updated_at: Some(now - 60 * (i * 4 + 1)),
+                        ghost: false,
                     })
                 })
                 .collect();
@@ -520,7 +526,7 @@ pub fn CampusMap() -> Element {
         let subtitle = match (place.as_ref().map(SharedPlace::label), f.updated_at) {
             (Some(p), Some(t)) => format!("{p} · {}", presence::ago(t, now)),
             (Some(p), None) => p.to_owned(),
-            (None, _) => "Not on campus right now".to_string(),
+            (None, _) => presence::no_place_label(&f).to_owned(),
         };
         let zone = place;
         rsx! {

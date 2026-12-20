@@ -205,6 +205,14 @@ pub fn request_notifications() {
     );
 }
 
+/// Asks Android for location "Allow all the time" (fine location first),
+/// for campus sharing. Does nothing once granted, or off Android.
+pub fn request_background_location() {
+    dioxus::prelude::document::eval(
+        "window.OpennetAndroid && window.OpennetAndroid.requestBackgroundLocation && window.OpennetAndroid.requestBackgroundLocation();",
+    );
+}
+
 /// Asks Android for the permissions `prefs` need: notifications (Android 13+)
 /// and, for campus presence, location "all the time".
 pub fn request_permissions(prefs: BackgroundPrefs) {

@@ -89,23 +89,64 @@ window.opennetMap = (() => {
             text: "#DAF1DE", text_secondary: "#A9CBB3", text_muted: "#86A892", border: "#235347",
             success: "#8EB69B", info: "#7FB0AE" },
   };
-  // Cartographic accents, muted and green-leaning to sit with the sage palette.
+  // Cartographic accents: a near-realistic campus seen from above (Dec 2026
+  // survey). Roofs follow each building's `roof` material in the map data;
+  // ground follows area class / `surface`. The night palette is derived from
+  // the day one (nightOf), with lit windows.
+  // tree: one entry per tree variant, [shadow, dark, mid, light] (top view).
   const ACCENT = {
-    light: {
-      grass: "#d4e5bd", grassMark: "#bdd6a2", canopy: "#a6c98e", crown1: "#8fb878", crown2: "#a3c88b", crown3: "#b9d7a2",
-      pitch: "#bcd9a6", pitchStripe: "#b0d09a", pitchLine: "rgba(255,255,255,0.75)", water: "#b4d3d6", waterMark: "#9cc4c9",
-      farm: "#e2e0c2", farmMark: "#d3d0aa", bare: "#e3dfca", bareMark: "#d1cbb0", court: "#cfae98", courtAlt: "#c8a58e",
-      constr: "#b8a78a", treeShadow: "#4f7a45", treeShadowOp: 0.3,
-      tree: ["rgba(40,70,40,0.25)", "#6f9e5a", "#88b570", "#a6cb8d"],
+    lawn: "#94a05c", lawnPatch: "#7fa04a", lawnDry: "#b0a86e", lawnFleck: "#c8b48a",
+    park: "#7fa04a", parkPatch: "#6d9440", parkDry: "#93a85a",
+    canopy: "#2f5b2a", crown1: "#244a20", crown2: "#3e6e33", crown3: "#5c8a3f",
+    pitch: "#4e7a35", pitchStripe: "#47702f", pitchLine: "rgba(255,255,255,0.8)",
+    water: "#2e3b33", waterMark: "#3d4b41", waterEdge: "#5b6b3a",
+    path: "#c9c5bc", pathEdge: "#aaa69d", asph: "#4a4a4a", asphEdge: "#3a3a3a",
+    paved: "#c9c5bc", pavedEdge: "#b1ada4",
+    laterite: "#b5653a", lateriteDry: "#c08a5a", lateriteRut: "#9c5530",
+    farm: "#8f9a55", farmMark: "#7c8848", bare: "#c8b48a", bareMark: "#a99470", shrub: "#5d6e3a",
+    court: "#5f7f6a", courtAlt: "#b5653a", track: "#c4553a", trackLine: "rgba(255,255,255,0.7)",
+    hedge: "#3f6e33", bloom: "#d8b24a",
+    constr: "#a08c6a", treeShadow: "#1a2a12", treeShadowOp: 0.35,
+    wall: "#e3dfd5", wallLine: "#cdc8bd", window: "#5d6a70", windowLit: "#5d6a70", sill: "#f2efe8",
+    stone: "#cfc8b8", stage: "#9a6b4e", column: "#bdb5a3", edge: "#5c5a55", fence: "#8d877c",
+    bridge: "#3d7fd1", bridgeEdge: "#2c5f9e",
+    // Roof materials (key = `roof` in the map data, lower-cased in pattern ids).
+    roof: {
+      CONC: "#a9a7a0", SKY: "#e9e8e3", TILE: "#a4502f", TILEAGED: "#8a5a44", MAROON: "#6e3b2e",
+      BLUE: "#3d7fd1", LBLUE: "#8db6e0", WMETAL: "#dadad6", SOLAR: "#1f2a44", TAN: "#c9b48e",
+      WHITE: "#e6e5e0", GREYBLUE: "#7d8ea0", RED: "#9b3b2f", BLUEWHITE: "#3d7fd1",
     },
-    dark: {
-      grass: "#123a2c", grassMark: "#1a4a38", canopy: "#0f3626", crown1: "#174a34", crown2: "#1f5a40", crown3: "#2a6e4e",
-      pitch: "#15432f", pitchStripe: "#1a4d37", pitchLine: "rgba(218,241,222,0.45)", water: "#0f3a44", waterMark: "#16505c",
-      farm: "#1b3326", farmMark: "#25422f", bare: "#1b3029", bareMark: "#27403a", court: "#5e4a3e", courtAlt: "#6a5445",
-      constr: "#5b6652", treeShadow: "#000000", treeShadowOp: 0.35,
-      tree: ["rgba(0,0,0,0.4)", "#1f5a3f", "#2a7050", "#3f8d65"],
-    },
+    stain: "#6e6c66", tank: "#2b2b2a", stairHead: "#c4c2bb", solarLine: "#3a4a6a",
+    // Roof extras: skylights / light wells / domes / temple tower.
+    extra: { sky: "#e9e8e3", well: "#3d3c38", white: "#efeee9", grey: "#8e8f8f", navy: "#1f2f5a", tower: "#ecebe4" },
+    tree: [
+      ["rgba(15,30,10,0.38)", "#26491f", "#33602a", "#4f7f3a"],   // rain tree, broad
+      ["rgba(15,30,10,0.38)", "#2f5b2a", "#3e6e33", "#5c8a3f"],   // neem, clustered
+      ["rgba(15,30,10,0.38)", "#3a5f27", "#4c7631", "#6d9445"],   // small
+      ["rgba(30,15,10,0.38)", "#7a2f1c", "#a3442a", "#c8653e"],   // gulmohar in flower
+      ["rgba(15,30,10,0.38)", "#4a6a2a", "#5f8236", "#88a85a"],   // palm
+    ],
   };
+  // Night: every day colour pulled towards a deep blue-black; windows lit.
+  const NIGHT = "#08131c";
+  const NIGHT_OVERRIDES = { windowLit: "#ffcc6a", pitchLine: "rgba(220,230,210,0.35)", trackLine: "rgba(230,230,230,0.3)",
+                            treeShadow: "#000000", treeShadowOp: 0.45 };
+  let nightCache = null;
+  function nightOf(v) {
+    if (typeof v === "string") {
+      if (v[0] === "#") return mix(v, NIGHT, 0.62);
+      const c = parseColor(v);
+      return c && c[0] + c[1] + c[2] < 120 ? "rgba(0,0,0,0.5)" : v; // shadows darker, light marks kept
+    }
+    if (Array.isArray(v)) return v.map(nightOf);
+    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, nightOf(x)]));
+    return v;
+  }
+  function accent(dark) {
+    if (!dark) return ACCENT;
+    if (!nightCache) nightCache = { ...nightOf(ACCENT), ...NIGHT_OVERRIDES };
+    return nightCache;
+  }
 
   function parseColor(c) {
     c = String(c || "").trim();
@@ -158,30 +199,92 @@ window.opennetMap = (() => {
   function readTheme() {
     const v = readVars();
     const dark = luminance(v.bg) < 0.4;
-    const a = ACCENT[dark ? "dark" : "light"];
+    const a = accent(dark);
     const t = { ...v, dark, a };
     t.land = v.bg;
     t.campus = mix(v.bg, v.surface_alt, dark ? 0.55 : 0.4);
-    t.areaOther = mix(v.bg, v.surface_alt, 0.8);
-    t.paved = mix(v.surface, v.bg, 0.5);
+    t.areaOther = mix(a.lawn, a.paved, 0.45);
+    t.paved = a.paved;
     t.halo = alpha(v.surface, 0.9);
-    t.roadFill = dark ? mix(v.surface, v.text, 0.12) : mix(v.surface, "#ffffff", 0.6);
-    // The highway (class major) is black asphalt with white lane dashes.
-    t.roadMajor = dark ? "#0d1514" : "#33393a";
-    t.roadMajorCase = dark ? mix(v.surface, v.text, 0.25) : "#1f2324";
-    t.wall = dark ? mix(v.text, v.surface, 0.35) : mix(v.text, v.border, 0.35);
-    t.roadPath = dark ? mix(v.surface, v.text, 0.08) : mix(v.surface, v.bg, 0.2);
-    t.roadCase = dark ? mix(v.border, v.bg, 0.35) : mix(v.border, v.bg, 0.2);
+    // Internal roads: asphalt; footpaths: concrete paving; tracks: red earth.
+    t.roadFill = a.asph;
+    t.roadPath = a.path;
+    t.roadCase = a.pathEdge;
+    // NH83: darker asphalt with white lane dashes.
+    t.roadMajor = dark ? "#121516" : "#3c3c3e";
+    t.roadMajorCase = dark ? "#0a0c0d" : "#2e2e30";
+    t.wall = a.fence;
     return t;
   }
 
-  // Canvas patterns for the textured areas; redrawn (updateImage) on theme change.
+  // Canvas patterns for the textured areas and roofs; redrawn (updateImage) on theme change.
   function patterns(t) {
     const a = t.a;
-    return {
-      "p-grass": { bg: a.grass, draw: (g) => { g.strokeStyle = a.grassMark; g.lineWidth = 1.2;
-        for (const [x, y] of [[4, 6], [14, 20], [24, 9], [8, 26], [22, 28]]) {
-          g.beginPath(); g.moveTo(x, y + 3); g.lineTo(x + 1.5, y); g.moveTo(x + 3, y + 3); g.lineTo(x + 2, y - 0.5); g.stroke(); } } },
+    // Deterministic pseudo-random numbers, so a pattern is the same every time.
+    const rng = (seed) => () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const blob = (g, x, y, rx, ry, col) => { g.fillStyle = col; g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, 7); g.fill(); };
+    // An irregular stain: a few small overlapping ellipses rather than one disc.
+    const stain = (g, r, x, y, size, col) => { for (let k = 0; k < 4; k++)
+      blob(g, x + (r() - 0.5) * size, y + (r() - 0.5) * size * 0.7, size * (0.25 + r() * 0.3), size * (0.18 + r() * 0.22), col); };
+    // Patchy ground: irregular blotches of two tones plus small flecks.
+    const patchy = (base, patch, dry, fleck, size, seed) => ({ bg: base, size, draw: (g) => {
+      const r = rng(seed);
+      for (let i = 0; i < 10; i++) stain(g, r, r() * size, r() * size, 8 + r() * 12, alpha(i % 2 ? patch : dry, 0.3));
+      if (fleck) for (let i = 0; i < 14; i++) { g.fillStyle = alpha(fleck, 0.7); g.fillRect(r() * size, r() * size, 1.2, 1.2); }
+    } });
+    const tiles = (base) => ({ bg: base, draw: (g) => {
+      g.fillStyle = alpha(a.edge, t.dark ? 0.5 : 0.3);
+      for (let y = 3; y < 32; y += 4) {
+        g.fillRect(0, y, 32, 0.8);
+        for (let x = (y % 8 === 3 ? 0 : 4); x < 32; x += 8) g.fillRect(x, y - 3, 0.8, 3);
+      }
+      const r = rng(7); for (let i = 0; i < 4; i++) blob(g, r() * 32, r() * 32, 3 + r() * 4, 2 + r() * 3, alpha(a.edge, 0.12));
+    } });
+    const sheet = (base, light = 0.14) => ({ bg: base, draw: (g) => {   // corrugated metal
+      for (let x = 0; x < 32; x += 3) { g.fillStyle = alpha("#ffffff", light); g.fillRect(x, 0, 1, 32);
+        g.fillStyle = alpha("#000000", 0.1); g.fillRect(x + 1.5, 0, 0.8, 32); }
+    } });
+    const flat = (base, seed) => ({ bg: base, size: 64, draw: (g) => {    // painted / RCC flat roof
+      const r = rng(seed);
+      for (let i = 0; i < 5; i++) stain(g, r, r() * 64, r() * 64, 8 + r() * 10, alpha(a.stain, 0.08));
+      g.fillStyle = alpha(a.edge, 0.15); g.fillRect(0, 31.5, 64, 0.8); g.fillRect(31.5, 0, 0.8, 64);
+    } });
+    const roofs = {
+      // Weathered RCC: rain stains, a water tank and a stair head per tile.
+      conc: { bg: a.roof.CONC, size: 64, draw: (g) => {
+        const r = rng(3);
+        for (let i = 0; i < 6; i++) stain(g, r, r() * 64, r() * 64, 8 + r() * 10, alpha(a.stain, 0.1));
+        g.fillStyle = a.tank; g.beginPath(); g.arc(14, 48, 1.8, 0, 7); g.fill(); g.beginPath(); g.arc(18.5, 48, 1.8, 0, 7); g.fill();
+        g.fillStyle = a.stairHead; g.fillRect(42, 10, 9, 7); g.fillStyle = alpha(a.edge, 0.5); g.fillRect(42, 16, 9, 1);
+      } },
+      sky: { bg: a.roof.SKY, draw: (g) => { g.fillStyle = alpha(a.edge, 0.15); for (let x = 0; x < 32; x += 8) g.fillRect(x, 0, 0.8, 32); } },
+      tile: tiles(a.roof.TILE), tileaged: tiles(a.roof.TILEAGED), maroon: tiles(a.roof.MAROON),
+      blue: sheet(a.roof.BLUE), lblue: sheet(a.roof.LBLUE), wmetal: sheet(a.roof.WMETAL, 0.25),
+      red: sheet(a.roof.RED), greyblue: sheet(a.roof.GREYBLUE),
+      bluewhite: { bg: a.roof.BLUEWHITE, draw: (g) => {
+        g.fillStyle = a.roof.WMETAL; g.fillRect(0, 0, 32, 8); g.fillRect(0, 16, 32, 8);
+        for (let x = 0; x < 32; x += 3) { g.fillStyle = alpha("#000000", 0.08); g.fillRect(x, 0, 0.8, 32); }
+      } },
+      // PV arrays: rows of navy panels with a grid, concrete showing between rows.
+      solar: { bg: a.roof.CONC, draw: (g) => {
+        for (let y = 2; y < 32; y += 8) {
+          g.fillStyle = a.roof.SOLAR; g.fillRect(1, y, 30, 5);
+          g.fillStyle = a.solarLine; for (let x = 1; x < 31; x += 5) g.fillRect(x, y, 0.6, 5); g.fillRect(1, y + 2.4, 30, 0.4);
+        }
+      } },
+      tan: flat(a.roof.TAN, 5), white: flat(a.roof.WHITE, 9),
+    };
+    const out = {
+      "p-lawn": patchy(a.lawn, a.lawnPatch, a.lawnDry, a.lawnFleck, 64, 11),
+      "p-grass": patchy(a.park, a.parkPatch, a.parkDry, null, 48, 13),
+      // Walls: windows in two rows (lit at night on some), a pale sill under each.
+      "p-wall": { bg: a.wall, draw: (g) => {
+        g.fillStyle = a.wallLine; g.fillRect(0, 31, 32, 1);
+        for (const [x, y, k] of [[6, 7, 0], [21, 7, 1], [6, 20, 2], [21, 20, 3]]) {
+          g.fillStyle = t.dark && k % 3 !== 1 ? a.windowLit : a.window;
+          g.fillRect(x, y, 5, 6);
+          g.fillStyle = a.sill; g.fillRect(x - 1, y + 6, 7, 1.2);
+        } } },
       // Canopy seen from above: overlapping crowns, shaded bottom-right, lit top-left.
       "p-trees": { bg: a.canopy, draw: (g) => {
         for (const [x, y, r] of [[7, 7, 7], [23, 5, 6], [16, 18, 7.5], [3, 25, 6], [28, 24, 6.5], [-4, 7, 7], [16, -3, 5], [16, 34, 5]]) {
@@ -190,28 +293,45 @@ window.opennetMap = (() => {
           g.fillStyle = a.crown3; g.beginPath(); g.arc(x - r * 0.3, y - r * 0.3, r * 0.42, 0, 7); g.fill();
         } } },
       "p-pitch": { bg: a.pitch, draw: (g) => { g.fillStyle = a.pitchStripe; g.fillRect(0, 0, 16, 32); } },
-      "p-water": { bg: a.water, draw: (g) => { g.strokeStyle = a.waterMark; g.lineWidth = 1.2;
-        for (const y of [8, 24]) { g.beginPath(); g.moveTo(2, y);
-          g.bezierCurveTo(8, y - 3, 10, y + 3, 16, y); g.bezierCurveTo(22, y - 3, 24, y + 3, 30, y); g.stroke(); } } },
-      "p-farm": { bg: a.farm, draw: (g) => { g.strokeStyle = a.farmMark; g.lineWidth = 2;
-        for (let i = -32; i < 32; i += 8) { g.beginPath(); g.moveTo(i, 32); g.lineTo(i + 32, 0); g.stroke(); } } },
-      "p-parking": { bg: mix(t.surface, t.border, 0.25), draw: (g) => { g.strokeStyle = mix(t.surface, t.border, 0.55); g.lineWidth = 1;
-        for (let i = -32; i < 32; i += 6) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i + 32, 32); g.stroke(); } } },
-      "p-construction": { bg: mix(t.bg, t.surface_alt, 0.6), draw: (g) => { g.strokeStyle = a.constr; g.lineWidth = 2.5;
+      "p-water": { bg: a.water, draw: (g) => { g.strokeStyle = a.waterMark; g.lineWidth = 1; g.lineCap = "round";
+        for (const [x, y] of [[3, 7], [17, 15], [6, 25], [22, 28]]) { g.beginPath(); g.moveTo(x, y);
+          g.quadraticCurveTo(x + 2.5, y - 1.5, x + 5, y); g.quadraticCurveTo(x + 7.5, y + 1.5, x + 10, y); g.stroke(); } } },
+      // Paddy: olive plots with bunds.
+      "p-farm": { bg: a.farm, draw: (g) => { g.fillStyle = a.farmMark; g.fillRect(0, 0, 32, 1.5); g.fillRect(0, 0, 1.5, 32);
+        g.fillStyle = alpha(a.farmMark, 0.5); for (let y = 5; y < 32; y += 4) g.fillRect(2, y, 30, 0.7); } },
+      "p-parking": { bg: a.paved, draw: (g) => { g.fillStyle = alpha("#ffffff", 0.7);
+        for (let x = 2; x < 32; x += 8) g.fillRect(x, 4, 0.8, 10); } },
+      "p-construction": { bg: a.bare, draw: (g) => { g.strokeStyle = a.constr; g.lineWidth = 2.5;
         for (let i = -32; i < 32; i += 10) { g.beginPath(); g.moveTo(i, 32); g.lineTo(i + 32, 0); g.stroke(); } } },
-      "p-bare": { bg: a.bare, draw: (g) => { g.fillStyle = a.bareMark;
-        for (const [x, y] of [[5, 5], [19, 11], [11, 21], [27, 25], [3, 29]]) g.fillRect(x, y, 2, 2); } },
+      // Dry scrub: sandy ground with sparse shrubs.
+      "p-bare": { bg: a.bare, draw: (g) => { const r = rng(17);
+        for (let i = 0; i < 6; i++) { g.fillStyle = a.bareMark; g.fillRect(r() * 32, r() * 32, 1.5, 1.5); }
+        for (let i = 0; i < 3; i++) blob(g, r() * 32, r() * 32, 1.8, 1.6, alpha(a.shrub, 0.8)); } },
+      // Red laterite earth: dry patches and ruts.
+      "p-laterite": { bg: a.laterite, size: 64, draw: (g) => { const r = rng(23);
+        for (let i = 0; i < 9; i++) stain(g, r, r() * 64, r() * 64, 10 + r() * 12, alpha(a.lateriteDry, 0.28));
+        g.strokeStyle = alpha(a.lateriteRut, 0.5); g.lineWidth = 0.8;
+        for (let i = 0; i < 3; i++) { const y = r() * 64; g.beginPath(); g.moveTo(0, y); g.bezierCurveTo(20, y - 4, 44, y + 4, 64, y); g.stroke(); } } },
+      // Ornamental garden: red earth with circular hedge / flower-bed rosettes.
+      "p-garden": { bg: a.laterite, draw: (g) => {
+        g.strokeStyle = a.hedge; g.lineWidth = 2; g.beginPath(); g.arc(16, 16, 9, 0, 7); g.stroke();
+        blob(g, 16, 16, 4, 4, a.bloom); blob(g, 16, 16, 1.6, 1.6, a.hedge); } },
+      // Synthetic track: orange-red with lane lines.
+      "p-track": { bg: a.track, draw: (g) => { g.fillStyle = a.trackLine; for (let y = 3; y < 32; y += 6) g.fillRect(0, y, 32, 0.6); } },
     };
+    for (const [k, v] of Object.entries(roofs)) out[`p-roof-${k}`] = v;
+    return out;
   }
 
   function drawPattern(p) {
+    const s = p.size || 32; // css px, drawn at pixelRatio 2
     const c = document.createElement("canvas");
-    c.width = c.height = 64; // 32 css px at pixelRatio 2
+    c.width = c.height = s * 2;
     const g = c.getContext("2d");
     g.scale(2, 2);
-    g.fillStyle = p.bg; g.fillRect(0, 0, 32, 32);
+    g.fillStyle = p.bg; g.fillRect(0, 0, s, s);
     p.draw(g);
-    return g.getImageData(0, 0, 64, 64);
+    return g.getImageData(0, 0, s * 2, s * 2);
   }
 
   function addPattern(m, id) {
@@ -220,19 +340,42 @@ window.opennetMap = (() => {
     m.addImage(id, drawPattern(p), { pixelRatio: 2 });
   }
 
-  // One tree crown, drawn once and placed by the "trees" layer (top view: shadow, crown, highlight).
-  function treeImage(t) {
-    const [sh, c1, c2, c3] = t.a.tree;
-    const c = document.createElement("canvas"); c.width = c.height = 64;
+  // Tree crowns seen from above, one image per variant (ACCENT tree[i]),
+  // placed by the "trees" layer as "tree-<i>". Each casts a shadow down-right
+  // (sun in the north-west, like the buildings). Shapes: 0 round (rain tree),
+  // 1 clustered (neem), 2 small round, 3 broad (gulmohar in flower), 4 palm.
+  const TREE_VARIANTS = 5;
+  function treeImage(t, i) {
+    const [sh, c1, c2, c3] = t.a.tree[i];
+    const c = document.createElement("canvas"); c.width = c.height = 96;
     const g = c.getContext("2d");
-    g.fillStyle = sh; g.beginPath(); g.ellipse(35, 37, 26, 24, 0, 0, 7); g.fill();
-    g.fillStyle = c1; g.beginPath(); g.arc(31, 31, 26, 0, 7); g.fill();
-    g.fillStyle = c2; g.beginPath(); g.arc(28, 28, 21, 0, 7); g.fill();
-    g.fillStyle = c3; g.beginPath(); g.arc(22, 21, 10, 0, 7); g.fill();
-    return g.getImageData(0, 0, 64, 64);
+    const disc = (x, y, r, col) => { g.fillStyle = col; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); };
+    const crown = (parts) => {
+      // shadow first (offset), then dark rim, mid body, lit top-left
+      for (const [x, y, r] of parts) { g.fillStyle = sh; g.beginPath(); g.ellipse(x + 9, y + 11, r * 1.02, r * 0.9, 0, 0, 7); g.fill(); }
+      for (const [x, y, r] of parts) disc(x, y, r, c1);
+      for (const [x, y, r] of parts) disc(x - r * 0.12, y - r * 0.12, r * 0.82, c2);
+      for (const [x, y, r] of parts) disc(x - r * 0.35, y - r * 0.38, r * 0.36, c3);
+    };
+    if (i === 1) crown([[38, 46, 17], [56, 40, 15], [48, 58, 15], [42, 34, 12]]);
+    else if (i === 2) crown([[44, 44, 19]]);
+    else if (i === 3) crown([[36, 42, 16], [54, 40, 17], [45, 55, 16], [46, 32, 13]]);
+    else if (i === 4) {
+      // palm: a shadow, then fronds radiating from the centre
+      g.fillStyle = sh; g.beginPath(); g.arc(53, 55, 24, 0, 7); g.fill();
+      for (let k = 0; k < 9; k++) {
+        const ang = (k / 9) * Math.PI * 2, x = 44 + Math.cos(ang) * 22, y = 44 + Math.sin(ang) * 22;
+        g.strokeStyle = k % 2 ? c1 : c2; g.lineWidth = 8; g.lineCap = "round";
+        g.beginPath(); g.moveTo(44, 44); g.quadraticCurveTo((44 + x) / 2 + 4, (44 + y) / 2 - 4, x, y); g.stroke();
+      }
+      disc(44, 44, 7, c3);
+    } else crown([[44, 44, 26]]);
+    return g.getImageData(0, 0, 96, 96);
   }
-  function addTreeIcon(m) {
-    if (!m.hasImage("tree")) m.addImage("tree", treeImage(theme || readTheme()), { pixelRatio: 2 });
+  function addTreeIcon(m, id) {
+    const i = Number(String(id).slice(5));
+    if (!(i >= 0 && i < TREE_VARIANTS) || m.hasImage(id)) return;
+    m.addImage(id, treeImage(theme || readTheme(), i), { pixelRatio: 2 });
   }
 
   // CSS for the DOM bits (friend avatars, attribution), driven by the --c-* vars.
@@ -291,6 +434,82 @@ window.opennetMap = (() => {
     return ["interpolate", ["exponential", 2], ["zoom"], 15, at(15), 22, at(22)];
   };
   const ROAD_SORT = ["match", ["get", "class"], "major", 3, "minor", 2, "track", 1, 0];
+  // Wall height in metres (`height` wins over levels × 3.5) and the roof slab on top.
+  const BUILDING_H = ["coalesce", ["get", "height"], ["*", ["coalesce", ["get", "levels"], 1], 3.5]];
+  const ROOF_M = 1;
+  // Open-auditorium pieces drawn as plain stone, without walls/windows or a roof.
+  const PLAIN = ["tier", "stage", "column"];
+  // MapLibre samples a wall pattern unevenly along long walls (the windows break
+  // into slivers), so buildings with a wall over LONG_WALL_M get plain walls.
+  const LONG_WALL_M = 40;
+  function markLongWalls(geo) {
+    const kx = 111320 * Math.cos((10.73 * Math.PI) / 180), ky = 110574;
+    for (const f of geo.features) {
+      const p = f.properties, g = f.geometry;
+      if (p.kind !== "building" || p.long_wall !== undefined) continue;
+      const rings = g.type === "Polygon" ? g.coordinates : g.type === "MultiPolygon" ? g.coordinates.flat() : [];
+      let longest = 0;
+      for (const r of rings) for (let i = 0; i + 1 < r.length; i++) {
+        longest = Math.max(longest, Math.hypot((r[i + 1][0] - r[i][0]) * kx, (r[i + 1][1] - r[i][1]) * ky));
+      }
+      p.long_wall = longest > LONG_WALL_M;
+    }
+  }
+  const WALLED = ["!", ["in", ["get", "class"], ["literal", PLAIN]]];
+
+  // Roof extras from the survey properties, as small extrusions on top of the
+  // roof slab (layer "roof-extras", colour key "ck" = <extra colour>-<tier>):
+  //   roof_detail "skylight"  white canopy over the courtyard (inset of the footprint)
+  //   roof_detail "lightwell" a 2x2 grid of dark light-well slots
+  //   roof_detail "canopy-nw" white canopy at the west end
+  //   roof_detail "tower"     temple vimana: stepped square tower
+  //   dome [diameter_m, "white" | "grey" | "navy"]: stacked discs
+  function roofExtras(geo) {
+    const KX = 111320 * Math.cos((10.73 * Math.PI) / 180), KY = 110574;
+    const out = [];
+    const add = (ring, base, top, ck) => out.push({ type: "Feature", properties: { base, top, ck },
+      geometry: { type: "Polygon", coordinates: [ring] } });
+    const scaled = (ring, [cx, cy], k) => ring.map(([x, y]) => [cx + (x - cx) * k, cy + (y - cy) * k]);
+    const square = ([cx, cy], m) => { const hx = m / 2 / KX, hy = m / 2 / KY;
+      return [[cx - hx, cy - hy], [cx + hx, cy - hy], [cx + hx, cy + hy], [cx - hx, cy + hy], [cx - hx, cy - hy]]; };
+    const disc = ([cx, cy], m) => { const r = []; for (let i = 0; i <= 24; i++) { const a = (i / 24) * 2 * Math.PI;
+      r.push([cx + Math.cos(a) * m / 2 / KX, cy + Math.sin(a) * m / 2 / KY]); } return r; };
+    for (const f of geo.features) {
+      const p = f.properties, g = f.geometry;
+      if (p.kind !== "building" || !(p.roof_detail || p.dome)) continue;
+      const ring = g.type === "Polygon" ? g.coordinates[0] : g.coordinates.map((q) => q[0]).sort((u, v) => v.length - u.length)[0];
+      const pts = ring.slice(0, -1);
+      const c = [pts.reduce((s, q) => s + q[0], 0) / pts.length, pts.reduce((s, q) => s + q[1], 0) / pts.length];
+      const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]);
+      const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys);
+      const roofTop = (p.height != null ? p.height : (p.levels || 1) * 3.5) + ROOF_M;
+      if (p.roof_detail === "skylight") add(scaled(ring, c, 0.42), roofTop, roofTop + 0.6, "sky-2");
+      if (p.roof_detail === "lightwell") {
+        for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+          const at = [c[0] + dx * w * 0.2, c[1] + dy * h * 0.2];
+          // The footprint shrunk about its centre, moved to the slot position.
+          if (insideRing(at[0], at[1], ring)) add(scaled(ring, c, 0.14).map(([x, y]) => [x + at[0] - c[0], y + at[1] - c[1]]),
+            roofTop, roofTop + 0.08, "well-0");
+        }
+      }
+      if (p.roof_detail === "canopy-nw") add(scaled(ring, [Math.min(...xs) + w * 0.12, c[1]], 0.3), roofTop, roofTop + 1.2, "sky-3");
+      if (p.roof_detail === "tower") {
+        [[7, 3], [5.5, 3], [4, 3], [2.4, 2.5]].reduce((z, [m, dz], i) => { add(square(c, m), z, z + dz, `tower-${i}`); return z + dz; }, roofTop);
+      }
+      if (Array.isArray(p.dome)) {
+        const [d, col] = p.dome, r = d / 2;
+        const ck = ["white", "grey", "navy"].includes(col) ? col : "white";
+        // Hemisphere approximated by 5 tiers: radius r*k at height r*sqrt(1-k^2).
+        const ks = [1, 0.92, 0.78, 0.58, 0.32];
+        ks.forEach((k, i) => {
+          const z0 = roofTop + r * Math.sqrt(1 - k * k) * 0.85;
+          const z1 = roofTop + r * Math.sqrt(1 - (ks[i + 1] || 0) ** 2) * 0.85;
+          add(disc(c, d * k), z0, z1, `${ck}-${i}`);
+        });
+      }
+    }
+    return { type: "FeatureCollection", features: out };
+  }
 
   function insideRing(x, y, ring) {
     let hit = false;
@@ -332,7 +551,10 @@ window.opennetMap = (() => {
           for (let j = Math.floor(x0 / dLon); j * dLon <= x1; j++) {
             const y = (i + 0.15 + rnd(i, j) * 0.7) * dLat, x = (j + 0.15 + rnd(j, i) * 0.7) * dLon;
             if (insideRing(x, y, poly[0]) && !poly.slice(1).some((h) => insideRing(x, y, h)) && shown(x, y)) {
-              out.push({ type: "Feature", properties: { s: 0.75 + rnd(i + 7, j) * 0.5 },
+              // Variant: mostly rain trees and neem, about one in fourteen a flowering gulmohar, a few palms.
+              const r = rnd(i + 3, j + 11);
+              const v = r < 0.07 ? 3 : r < 0.12 ? 4 : r < 0.4 ? 1 : r < 0.55 ? 2 : r < 0.75 ? 0 : (i + j) % 2 ? 0 : 1;
+              out.push({ type: "Feature", properties: { s: (v === 2 ? 0.6 : 0.8) + rnd(i + 7, j) * 0.5, v },
                          geometry: { type: "Point", coordinates: [x, y] } });
             }
           }
@@ -358,7 +580,8 @@ window.opennetMap = (() => {
       const p = f.properties, g = f.geometry;
       if (!p.name || p.kind === "campus" || p.kind === "road" || !(p.zone || p.kind === "poi")) continue;
       let at;
-      if (g.type === "Point") at = g.coordinates;
+      if (Array.isArray(p.label_at) && p.label_at.length === 2) at = p.label_at; // set in the map data
+      else if (g.type === "Point") at = g.coordinates;
       else {
         const rings = g.type === "Polygon" ? [g.coordinates[0]] : g.coordinates.map((q) => q[0]);
         const [c] = rings.map(ringCentroid).sort((u, v) => v[1] - u[1])[0];
@@ -384,20 +607,18 @@ window.opennetMap = (() => {
   // Kept in one place so style() (initial) and setTheme() (live) cannot drift.
   function paints(t) {
     const a = t.a;
-    const buildingColor = ["match", ["get", "class"],
-      "academic", mix(t.surface_alt, t.primary, t.dark ? 0.1 : 0.1),
-      "food", mix(t.surface_alt, t.primary, t.dark ? 0.28 : 0.2),
-      "shop", mix(t.surface_alt, t.primary, 0.14),
-      "hostel", t.surface_alt,
-      // Open auditorium: stone-coloured seating tiers, a darker stage.
-      "tier", mix(t.surface, t.text, t.dark ? 0.16 : 0.06),
-      "stage", a.courtAlt,
-      "column", t.dark ? mix(t.surface, t.text, 0.45) : mix(t.border, t.text, 0.3),
-      mix(t.surface_alt, t.bg, 0.35)];
+    // Open auditorium (plain buildings): stone seating tiers, a brick stage, pale columns.
+    const plainColor = ["match", ["get", "class"], "stage", a.stage, "column", a.column, a.stone];
+    // Roof pattern from the building's `roof` material (survey); RCC when unknown.
+    const roofPattern = ["concat", "p-roof-", ["downcase", ["coalesce", ["get", "roof"], "CONC"]]];
+    // Roof extras (skylights, light wells, domes, tower): colour key + tier shading.
+    const extraColor = ["match", ["get", "ck"],
+      ...Object.entries(a.extra).flatMap(([k, c]) => [0, 1, 2, 3, 4].flatMap((i) => [`${k}-${i}`, mix(c, "#ffffff", i * 0.07)])),
+      a.extra.white];
     const roadColor = (cls, major, path, track, other) => ["match", ["get", "class"], "major", major, "track", track, "path", path, other];
     return {
       bg: { "background-color": t.land },
-      campus: { "fill-color": t.campus },
+      campus: { "fill-pattern": "p-lawn" },
       // The college boundary wall: solid, about 0.6 m thick, never thinner than 1.6 px.
       "campus-edge": { "line-color": t.wall, "line-width": ["interpolate", ["exponential", 2], ["zoom"], 15, px(0.6, 15, 1.6), 22, px(0.6, 22, 1.6)] },
       "road-centre": { "line-color": "#ffffff", "line-opacity": t.dark ? 0.55 : 0.85, "line-dasharray": [3, 3],
@@ -406,23 +627,42 @@ window.opennetMap = (() => {
       // dot there read as someone's location).
       "gate-bar": { "line-color": t.primary, "line-width": ["interpolate", ["exponential", 2], ["zoom"], 15, px(2, 15, 3), 22, px(2, 22, 3)] },
       "area-other": { "fill-color": t.areaOther, "fill-outline-color": t.border },
-      "area-trees-shadow": { "fill-color": a.treeShadow, "fill-opacity": a.treeShadowOp, "fill-translate": [2, 3] },
-      "area-paved": { "fill-color": t.paved, "fill-outline-color": t.border },
+      // Zoomed out, canopy areas are a crown texture with a soft shadow; closer
+      // in it fades away and the individual trees (layer "trees") take over.
+      "area-trees-shadow": { "fill-color": a.treeShadow, "fill-translate": [2, 3],
+                             "fill-opacity": ["interpolate", ["linear"], ["zoom"], 15.8, a.treeShadowOp, 16.6, 0] },
+      "area-trees": { "fill-pattern": "p-trees", "fill-opacity": ["interpolate", ["linear"], ["zoom"], 15.8, 1, 16.6, 0] },
+      "area-water-edge": { "line-color": a.waterEdge, "line-width": zw(1, 2.5) },
+      "area-paved": { "fill-color": t.paved, "fill-outline-color": a.pavedEdge },
+      "area-laterite": { "fill-pattern": "p-laterite" },
+      "area-garden": { "fill-pattern": "p-garden" },
+      "area-track": { "fill-pattern": "p-track" },
       "area-court": { "fill-color": ["match", ["get", "sport"], "tennis", a.court, a.courtAlt] },
       "area-pitch-edge": { "line-color": a.pitchLine, "line-width": zw(0.5, 2) },
       "area-sports-edge": { "line-color": mix(t.border, t.primary, 0.3), "line-width": 1 },
-      "walkway-glow": { "line-color": t.primary, "line-opacity": t.dark ? 0.3 : 0.2, "line-width": metresBy(5, 3), "line-blur": 2 },
-      "road-case": { "line-color": roadColor("", t.roadMajorCase, t.roadCase, t.roadCase, t.roadCase), "line-width": metresBy(1.6, 1.6) },
-      road: { "line-color": roadColor("", t.roadMajor, t.roadPath, mix(t.roadPath, t.border, 0.3), t.roadFill), "line-width": metresBy(0, 0.8) },
-      "bridge-case": { "line-color": t.border, "line-width": metresBy(1.6, 2.5) },
-      bridge: { "line-color": t.surface, "line-width": metresBy(0, 1.5) },
+      "walkway-glow": { "line-color": t.primary, "line-opacity": t.dark ? 0.2 : 0.12, "line-width": metresBy(5, 3), "line-blur": 2 },
+      "road-case": { "line-color": roadColor("", t.roadMajorCase, t.roadCase, a.lateriteRut, a.asphEdge), "line-width": metresBy(1.2, 1.4) },
+      road: { "line-color": roadColor("", t.roadMajor, t.roadPath, a.laterite, t.roadFill), "line-width": metresBy(0, 0.8) },
+      // The foot-over-bridge over NH83: a blue covered steel truss.
+      "bridge-case": { "line-color": a.bridgeEdge, "line-width": metresBy(1.6, 2.5) },
+      bridge: { "line-color": a.bridge, "line-width": metresBy(0, 1.5) },
       outside: { "fill-color": t.land },
       "outside-edge": { "line-color": t.border, "line-width": 1.5 },
-      trees: { "icon-opacity": ["interpolate", ["linear"], ["zoom"], 16.5, 0, 17.2, 1] },
-      // `height` (metres) overrides levels for low structures such as seating tiers.
-      buildings: { "fill-extrusion-color": buildingColor,
-                   "fill-extrusion-height": ["coalesce", ["get", "height"], ["*", ["get", "levels"], 3.5]],
-                   "fill-extrusion-opacity": 0.96, "fill-extrusion-vertical-gradient": true },
+      trees: { "icon-opacity": ["interpolate", ["linear"], ["zoom"], 15.8, 0, 16.4, 1] },
+      // Buildings: cream walls with windows (pattern), capped by a terracotta
+      // roof slab. `height` (metres) overrides levels for low structures.
+      buildings: { "fill-extrusion-pattern": "p-wall", "fill-extrusion-height": BUILDING_H,
+                   "fill-extrusion-opacity": 1, "fill-extrusion-vertical-gradient": true },
+      "building-roofs": { "fill-extrusion-pattern": roofPattern, "fill-extrusion-base": BUILDING_H,
+                          "fill-extrusion-height": ["+", BUILDING_H, ROOF_M],
+                          "fill-extrusion-opacity": 1, "fill-extrusion-vertical-gradient": false },
+      "buildings-long": { "fill-extrusion-color": a.wall, "fill-extrusion-height": BUILDING_H,
+                          "fill-extrusion-opacity": 1, "fill-extrusion-vertical-gradient": true },
+      "buildings-plain": { "fill-extrusion-color": plainColor, "fill-extrusion-height": BUILDING_H,
+                           "fill-extrusion-opacity": 0.97, "fill-extrusion-vertical-gradient": true },
+      "roof-extras": { "fill-extrusion-color": extraColor, "fill-extrusion-base": ["get", "base"],
+                       "fill-extrusion-height": ["get", "top"], "fill-extrusion-opacity": 1,
+                       "fill-extrusion-vertical-gradient": true },
       // Canopies (kind "roof") floating over what they shelter: a faint membrane, solid ribs.
       roofs: { "fill-extrusion-color": t.dark ? mix(t.surface, t.text, 0.6) : "#ffffff",
                "fill-extrusion-base": ["coalesce", ["get", "base"], 6], "fill-extrusion-height": ["coalesce", ["get", "height"], 6.5],
@@ -432,14 +672,14 @@ window.opennetMap = (() => {
                      "fill-extrusion-opacity": 0.95 },
       // Ground shadows, sun in the north-west: a near, darker one and a far,
       // fainter one so the edge looks soft. Offsets are metres on the ground.
-      "building-shadow-far": { "fill-color": t.dark ? "#000000" : mix(t.text, "#000000", 0.4),
-                               "fill-opacity": t.dark ? 0.22 : 0.08, "fill-translate": shadowBy(3, 4), "fill-antialias": false },
-      "building-shadow": { "fill-color": t.dark ? "#000000" : mix(t.text, "#000000", 0.4),
-                           "fill-opacity": t.dark ? 0.3 : 0.12, "fill-translate": shadowBy(1.2, 1.6), "fill-antialias": false },
-      "building-outline": { "line-color": t.border, "line-width": 0.8, "line-opacity": t.dark ? 0.9 : 0.8 },
+      "building-shadow-far": { "fill-color": t.dark ? "#000000" : "#1c2414",
+                               "fill-opacity": t.dark ? 0.25 : 0.14, "fill-translate": shadowBy(3, 4), "fill-antialias": false },
+      "building-shadow": { "fill-color": t.dark ? "#000000" : "#1c2414",
+                           "fill-opacity": t.dark ? 0.32 : 0.24, "fill-translate": shadowBy(1.2, 1.6), "fill-antialias": false },
+      "building-outline": { "line-color": a.edge, "line-width": 0.8, "line-opacity": t.dark ? 0.8 : 0.6 },
       "highlight-fill": { "fill-color": t.primary, "fill-opacity": 0.28 },
       highlight: { "fill-extrusion-color": mix(t.surface_alt, t.primary, 0.7),
-                   "fill-extrusion-height": ["*", ["coalesce", ["get", "levels"], 0.3], 3.6],
+                   "fill-extrusion-height": ["+", BUILDING_H, ROOF_M + 0.4],
                    "fill-extrusion-opacity": 0.92, "fill-extrusion-vertical-gradient": true },
       "highlight-line": { "line-color": t.primary, "line-width": 2.5, "line-opacity": 0.95 },
       "me-acc": { "circle-color": t.primary, "circle-opacity": t.dark ? 0.22 : 0.18,
@@ -455,8 +695,13 @@ window.opennetMap = (() => {
     };
   }
 
+  // Sun in the north-west; cooler and dimmer at night.
+  const sun = (t) => ({ anchor: "map", position: [1.15, 315, 40], intensity: t.dark ? 0.3 : 0.45,
+                        color: t.dark ? "#c8d4ff" : "#fff6e6" });
+
   function style(geo, t) {
     t = t || readTheme();
+    markLongWalls(geo);
     const P = paints(t);
     const area = (cls) => ["all", ["==", ["get", "kind"], "area"], ["==", ["get", "class"], cls]];
     const court = ["all", area("pitch"), ["in", ["get", "sport"], ["literal", COURT]]];
@@ -480,13 +725,14 @@ window.opennetMap = (() => {
       version: 8,
       // Sun in the north-west, fixed to the map like the ground shadows, so
       // the lit walls and the shadows agree as the map turns.
-      light: { anchor: "map", position: [1.15, 315, 40], intensity: 0.45, color: "#ffffff" },
+      light: sun(t),
       glyphs: "onm://fonts/{fontstack}/{range}.pbf",
       sources: {
         campus: { type: "geojson", data: geo, attribution: geo.attribution },
         me: { type: "geojson", data: EMPTY },
         trees: { type: "geojson", data: treePoints(geo) },
         labels: { type: "geojson", data: labelPoints(geo) },
+        roofx: { type: "geojson", data: roofExtras(geo) },
         outside: { type: "geojson", data: outsideMask(geo) },
       },
       layers: [
@@ -495,15 +741,23 @@ window.opennetMap = (() => {
         // Areas: textured by class; courts get a flat clay colour and a light edge.
         { id: "area-other", type: "fill", source: "campus",
           filter: ["all", ["==", ["get", "kind"], "area"], ["!", ["in", ["get", "class"],
-            ["literal", ["park", "trees", "pitch", "water", "farm", "parking", "bare", "construction", "paved"]]]]],
+            ["literal", ["park", "trees", "pitch", "water", "farm", "parking", "bare", "construction", "paved", "laterite", "garden", "track"]]]]],
           paint: P["area-other"] },
         // Canopy casts a soft shadow down-right, so tree cover reads as raised.
         { id: "area-trees-shadow", type: "fill", source: "campus", filter: area("trees"), paint: P["area-trees-shadow"] },
-        ...[["park", "p-grass"], ["trees", "p-trees"], ["farm", "p-farm"], ["parking", "p-parking"],
+        { id: "area-trees", type: "fill", source: "campus", filter: area("trees"), paint: P["area-trees"] },
+        ...[["park", "p-grass"], ["farm", "p-farm"], ["parking", "p-parking"],
             ["bare", "p-bare"], ["water", "p-water"], ["construction", "p-construction"]].map(([cls, img]) => (
           { id: `area-${cls}`, type: "fill", source: "campus", filter: area(cls), paint: { "fill-pattern": img } })),
+        { id: "area-water-edge", type: "line", source: "campus", filter: area("water"), paint: P["area-water-edge"] },
         { id: "area-paved", type: "fill", source: "campus", filter: area("paved"), paint: P["area-paved"] },
-        { id: "area-pitch", type: "fill", source: "campus", filter: ["all", area("pitch"), ["!", court]],
+        // Red earth: class "laterite", or any area whose `surface` is laterite (cricket ground, forecourt).
+        { id: "area-laterite", type: "fill", source: "campus",
+          filter: ["all", ["==", ["get", "kind"], "area"], ["any", ["==", ["get", "class"], "laterite"], ["==", ["get", "surface"], "laterite"]]],
+          paint: P["area-laterite"] },
+        { id: "area-garden", type: "fill", source: "campus", filter: area("garden"), paint: P["area-garden"] },
+        { id: "area-track", type: "fill", source: "campus", filter: area("track"), paint: P["area-track"] },
+        { id: "area-pitch", type: "fill", source: "campus", filter: ["all", area("pitch"), ["!", court], ["!=", ["get", "surface"], "laterite"]],
           paint: { "fill-pattern": "p-pitch" } },
         { id: "area-court", type: "fill", source: "campus", filter: court, paint: P["area-court"] },
         { id: "area-pitch-edge", type: "line", source: "campus", filter: area("pitch"), paint: P["area-pitch-edge"] },
@@ -528,13 +782,15 @@ window.opennetMap = (() => {
         // Blank out everything beyond the map boundary (areas and roads that cross it).
         { id: "outside", type: "fill", source: "outside", paint: P.outside },
         { id: "outside-edge", type: "line", source: "outside", paint: P["outside-edge"] },
-        // Individual trees inside canopy areas, from zoom 16.5 (~7 m crown, varied per tree).
-        { id: "trees", type: "symbol", source: "trees", minzoom: 16.5,
+        // Individual trees inside canopy areas, from zoom 15.8 (~7 m crown,
+        // shape, colour and size varied per tree; image "tree-<v>").
+        { id: "trees", type: "symbol", source: "trees", minzoom: 15.8,
           layout: {
-            "icon-image": "tree", "icon-allow-overlap": true, "icon-ignore-placement": true,
+            "icon-image": ["concat", "tree-", ["to-string", ["get", "v"]]],
+            "icon-allow-overlap": true, "icon-ignore-placement": true,
             "icon-rotation-alignment": "map", "icon-pitch-alignment": "map",
             "icon-size": ["interpolate", ["exponential", 2], ["zoom"],
-              16.5, ["*", ["get", "s"], 0.3], 20, ["*", ["get", "s"], 2.6]],
+              15.8, ["*", ["get", "s"], 0.21], 20, ["*", ["get", "s"], 3.9]],
           },
           paint: P.trees },
         { id: "building-shadow-far", type: "fill", source: "campus", filter: isBuilding,
@@ -542,7 +798,15 @@ window.opennetMap = (() => {
         { id: "building-shadow", type: "fill", source: "campus", filter: isBuilding,
           paint: P["building-shadow"] },
         { id: "building-outline", type: "line", source: "campus", filter: isBuilding, paint: P["building-outline"] },
-        { id: "buildings", type: "fill-extrusion", source: "campus", filter: isBuilding, paint: P.buildings },
+        { id: "buildings", type: "fill-extrusion", source: "campus",
+          filter: ["all", isBuilding, WALLED, ["!", ["to-boolean", ["get", "long_wall"]]]], paint: P.buildings },
+        { id: "buildings-long", type: "fill-extrusion", source: "campus",
+          filter: ["all", isBuilding, WALLED, ["to-boolean", ["get", "long_wall"]]], paint: P["buildings-long"] },
+        { id: "building-roofs", type: "fill-extrusion", source: "campus",
+          filter: ["all", isBuilding, WALLED], paint: P["building-roofs"] },
+        { id: "buildings-plain", type: "fill-extrusion", source: "campus",
+          filter: ["all", isBuilding, ["in", ["get", "class"], ["literal", PLAIN]]], paint: P["buildings-plain"] },
+        { id: "roof-extras", type: "fill-extrusion", source: "roofx", minzoom: 15.5, paint: P["roof-extras"] },
         { id: "roof-ribs", type: "fill-extrusion", source: "campus", minzoom: 16.5,
           filter: ["all", ["==", ["get", "kind"], "roof"], ["==", ["get", "class"], "rib"]], paint: P["roof-ribs"] },
         { id: "roofs", type: "fill-extrusion", source: "campus", minzoom: 16.5,
@@ -576,6 +840,7 @@ window.opennetMap = (() => {
     const sameAsBefore = theme && JSON.stringify({ ...theme, a: 0 }) === JSON.stringify({ ...t, a: 0 });
     theme = t;
     if (sameAsBefore) return;
+    map.setLight(sun(t));
     for (const [id, props] of Object.entries(paints(t))) {
       if (!map.getLayer(id)) continue;
       for (const [k, v] of Object.entries(props)) map.setPaintProperty(id, k, v);
@@ -583,7 +848,9 @@ window.opennetMap = (() => {
     for (const [id, p] of Object.entries(patterns(t))) {
       if (map.hasImage(id)) map.updateImage(id, drawPattern(p));
     }
-    if (map.hasImage("tree")) map.updateImage("tree", treeImage(t));
+    for (let i = 0; i < TREE_VARIANTS; i++) {
+      if (map.hasImage(`tree-${i}`)) map.updateImage(`tree-${i}`, treeImage(t, i));
+    }
     renderFriends();
   }
 
@@ -614,7 +881,7 @@ window.opennetMap = (() => {
   // Tapping a zone selects it; empty map clears. Placement (simulated source) owns taps.
   function selectAt(point) {
     if (source === "sim") return;
-    const layers = ["buildings", "area-other", "area-pitch", "area-court", "area-park", "area-farm", "area-parking",
+    const layers = ["buildings", "buildings-long", "building-roofs", "buildings-plain", "area-laterite", "area-garden", "area-track", "area-other", "area-pitch", "area-court", "area-park", "area-farm", "area-parking",
       "area-construction", "area-bare", "area-paved"].filter((l) => map.getLayer(l));
     const hit = map.queryRenderedFeatures(point, { layers })
       .find((f) => f.properties && f.properties.id && f.properties.zone && f.properties.kind !== "campus");
@@ -672,7 +939,7 @@ window.opennetMap = (() => {
       attributionControl: false,
       fadeDuration: reduced() ? 0 : 200,
     });
-    map.on("styleimagemissing", (e) => (e.id === "tree" ? addTreeIcon(map) : addPattern(map, e.id)));
+    map.on("styleimagemissing", (e) => (String(e.id).startsWith("tree-") ? addTreeIcon(map, e.id) : addPattern(map, e.id)));
     // Compact OSM attribution (licence requirement), bottom-left; nothing else on the map.
     map.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-left");
     map.on("error", (e) => send({ kind: "error", message: String(e.error && e.error.message) }));

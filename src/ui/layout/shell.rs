@@ -154,6 +154,20 @@ pub fn AppShell() -> Element {
         }
         prefs::push_schedule(next, signed_in);
     });
+    // Campus sharing on: ask for location "Allow all the time" on every
+    // launch until it is granted (Kotlin does nothing once it is, and sends
+    // the user to Settings when Android stops showing its prompt). Once per
+    // launch, as soon as Google sign-in is known.
+    let mut asked_location = use_signal(|| false);
+    use_effect(move || {
+        if account.signed_in()
+            && crate::background::prefs::load().campus_presence
+            && !*asked_location.peek()
+        {
+            asked_location.set(true);
+            crate::background::prefs::request_background_location();
+        }
+    });
     // Any navigation (including during the exit window) re-adds the sentinel.
     use_effect(use_reactive!(|route| {
         let _ = &route;

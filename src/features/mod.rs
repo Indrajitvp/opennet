@@ -10,6 +10,7 @@ pub mod auth;
 pub mod campus_map;
 pub mod courses;
 pub mod faculty;
+pub mod semester_status;
 pub mod share;
 pub mod student_details;
 pub mod updates;

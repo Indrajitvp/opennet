@@ -19,6 +19,8 @@
 //   OpennetAndroid.configureBackground(json)  alarms + campus geofence
 //   OpennetAndroid.requestNotifications()      POST_NOTIFICATIONS (Android 13+)
 //   OpennetAndroid.requestBackgroundLocation() location "Allow all the time"
+//   OpennetAndroid.campusStatus()              campus sharing health (JSON, Settings check)
+//   OpennetAndroid.campusAction(name)          open a settings page / ask / re-register
 //   OpennetAndroid.runBackgroundNow(kind)      Settings → Developer test jobs (answers a status)
 //   Alarms and geofence events run BgJobService in its own ":bg" process,
 //   which calls Rust through JNI (NativeBg.run) and posts what it returns.
@@ -28,6 +30,7 @@ package dev.dioxus.main
 
 import android.Manifest
 import android.app.AlarmManager
+import android.app.AlertDialog
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -40,12 +43,17 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.PersistableBundle
+import android.os.PowerManager
+import android.os.SystemClock
+import android.provider.Settings
+import android.util.Log
 import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -53,13 +61,17 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.location.Geofence
+import com.google.android.gms.location.GeofenceStatusCodes
 import com.google.android.gms.location.GeofencingEvent
 import com.google.android.gms.location.GeofencingRequest
 import com.google.android.gms.location.LocationRequest
@@ -90,11 +102,42 @@ class MainActivity : WryActivity() {
     // Background location can only be asked for once fine location is
     // granted (Android 11+ sends the user to the settings page for it).
     private var wantBackgroundLocation = false
+    // A background-location prompt (or our explanation before it) is up.
+    private var askingBackground = false
     private val permissions =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-            if (wantBackgroundLocation && result[Manifest.permission.ACCESS_FINE_LOCATION] == true) {
-                askBackgroundLocation()
-                return@registerForActivityResult
+            if (wantBackgroundLocation) {
+                wantBackgroundLocation = false
+                when {
+                    result[Manifest.permission.ACCESS_FINE_LOCATION] == true -> {
+                        explainBackgroundLocation()
+                        return@registerForActivityResult
+                    }
+                    // Android 12+: "Approximate" only. The geofence needs precise.
+                    result[Manifest.permission.ACCESS_COARSE_LOCATION] == true -> {
+                        settingsDialog(
+                            "Turn on precise location",
+                            "Sharing your campus building needs precise location. " +
+                                "In Settings, open Permissions → Location, turn on " +
+                                "\"Use precise location\" and choose \"Allow all the time\".",
+                        )
+                        return@registerForActivityResult
+                    }
+                }
+            }
+            if (result.containsKey(Manifest.permission.ACCESS_BACKGROUND_LOCATION)) {
+                askingBackground = false
+                // Refused, and Android won't show its prompt again: only the
+                // settings page can grant it now.
+                if (result[Manifest.permission.ACCESS_BACKGROUND_LOCATION] != true &&
+                    !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                ) {
+                    settingsDialog(
+                        "Allow location all the time",
+                        "To share your campus building while opennet is closed, open " +
+                            "Permissions → Location in Settings and choose \"Allow all the time\".",
+                    )
+                }
             }
             // A new grant may let the geofence register now.
             BgSchedule.apply(this)
@@ -103,13 +146,59 @@ class MainActivity : WryActivity() {
     private fun granted(permission: String) =
         ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
-    private fun askBackgroundLocation() {
-        wantBackgroundLocation = false
-        if (Build.VERSION.SDK_INT >= 29 && !granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION)) {
-            permissions.launch(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
-        } else {
+    /**
+     * Says why opennet wants location all the time (Google Play's prominent
+     * disclosure), then shows Android's prompt. Android 11+ opens the
+     * location settings page instead of a dialog; the text says what to pick.
+     */
+    private fun explainBackgroundLocation() {
+        if (Build.VERSION.SDK_INT < 29 || granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION)) {
             BgSchedule.apply(this)
+            return
         }
+        if (askingBackground || isFinishing) return
+        askingBackground = true
+        AlertDialog.Builder(this)
+            .setTitle("Allow location all the time")
+            .setMessage(
+                "opennet uses your location in the background, even when the app is closed, " +
+                    "to share the campus building you are in with the friends you added. " +
+                    "It only checks while you are inside the campus, and only your building " +
+                    "is shared, never your exact location. Turn it off any time in " +
+                    "Settings → Notifications.\n\nOn the next screen, choose \"Allow all the time\".",
+            )
+            .setPositiveButton("Continue") { _, _ ->
+                permissions.launch(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+            }
+            .setNegativeButton("Not now") { _, _ -> askingBackground = false }
+            .setOnCancelListener { askingBackground = false }
+            .show()
+    }
+
+    /** A dialog with an "Open settings" button for this app's settings page. */
+    private fun settingsDialog(title: String, message: String) {
+        if (isFinishing) return
+        askingBackground = true
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(message)
+            .setPositiveButton("Open settings") { _, _ ->
+                askingBackground = false
+                startActivity(
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+            .setNegativeButton("Not now") { _, _ -> askingBackground = false }
+            .setOnCancelListener { askingBackground = false }
+            .show()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // A permission granted in Settings, or location switched back on
+        // (which drops every geofence): register the geofence again.
+        BgSchedule.apply(this)
     }
 
     override fun onWebViewCreate(webView: WebView) {
@@ -230,12 +319,17 @@ class MainActivity : WryActivity() {
             }
         }
 
-        /** Fine location first, then "Allow all the time" (for the campus geofence). */
+        /**
+         * Fine location first, then "Allow all the time" (for the campus
+         * geofence). Called on every launch while campus sharing is on, so it
+         * keeps asking until granted; does nothing once it is.
+         */
         @JavascriptInterface
         fun requestBackgroundLocation() {
             runOnUiThread {
+                if (askingBackground) return@runOnUiThread
                 if (granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
-                    askBackgroundLocation()
+                    explainBackgroundLocation()
                 } else {
                     wantBackgroundLocation = true
                     permissions.launch(
@@ -246,6 +340,42 @@ class MainActivity : WryActivity() {
                     )
                 }
             }
+        }
+
+        /** Campus sharing health for Settings (JSON, see `Campus.status`). */
+        @JavascriptInterface
+        fun campusStatus(): String = try {
+            Campus.status(applicationContext).toString()
+        } catch (e: Throwable) {
+            JSONObject().put("bridge_error", e.toString()).toString()
+        }
+
+        /**
+         * Settings' fix-it buttons: "app_settings", "location_settings",
+         * "battery_settings", "ask" (location all the time), "retry"
+         * (register the geofence now). Answers "ok" or what went wrong.
+         */
+        @JavascriptInterface
+        fun campusAction(name: String): String {
+            try {
+                when (name) {
+                    "app_settings" -> openSettings(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)),
+                    )
+                    "location_settings" -> openSettings(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                    "battery_settings" -> openSettings(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    "ask" -> requestBackgroundLocation()
+                    "retry" -> BgSchedule.apply(applicationContext)
+                    else -> return "unknown action $name"
+                }
+                return "ok"
+            } catch (e: Throwable) {
+                return e.toString()
+            }
+        }
+
+        private fun openSettings(intent: Intent) {
+            runOnUiThread { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         }
 
         /** Shows Google's account sheet; answers through `window.__opennetGoogle`. */
@@ -314,6 +444,9 @@ object BgSchedule {
     private const val MAX_ROLLCALL = 4
     private const val DAILY_CODE = 200
     private const val CLASS_CODE = 400 // + index
+    private const val REARM_CODE = 500
+    /** Watchdog alarm that only re-registers the geofence (no job). */
+    const val KIND_REARM = "geofence_rearm"
     private const val MAX_CLASS = 24 // src/background/class_alerts.rs MAX_ALARMS
 
     fun configure(context: Context, json: String) {
@@ -333,6 +466,7 @@ object BgSchedule {
         for (i in 0 until MAX_ROLLCALL) alarms.cancel(alarm(context, "rollcall", ROLLCALL_CODE + i))
         alarms.cancel(alarm(context, "daily", DAILY_CODE))
         for (i in 0 until MAX_CLASS) alarms.cancel(alarm(context, "class_alert", CLASS_CODE + i))
+        alarms.cancel(alarm(context, KIND_REARM, REARM_CODE))
 
         val rollcall = schedule.optJSONArray("rollcall") ?: JSONArray()
         for (i in 0 until minOf(rollcall.length(), MAX_ROLLCALL)) {
@@ -348,7 +482,30 @@ object BgSchedule {
             val minute = classes.getInt(i)
             at(alarms, minute, alarm(context, "class_alert", CLASS_CODE + i, minute.toString()))
         }
-        Campus.apply(context, schedule.optJSONObject("geofence"))
+        // Android drops geofences when location is switched off (and with
+        // Play services data); nothing tells the app when location is back.
+        // The watchdog re-registers: hourly while healthy, every 15 minutes
+        // after a failure. Inexact, so Android batches it with other wakeups.
+        val fence = schedule.optJSONObject("geofence")
+        Campus.apply(context, fence)
+        if (fence != null) {
+            val wait = if (Campus.healthy(context)) Campus.WATCHDOG_MS else Campus.RETRY_MS
+            alarms.set(
+                AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                SystemClock.elapsedRealtime() + wait,
+                alarm(context, KIND_REARM, REARM_CODE),
+            )
+        }
+    }
+
+    /** The campus circle from the last schedule, if campus sharing is on. */
+    fun geofence(context: Context): JSONObject? {
+        val json = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null) ?: return null
+        return try {
+            JSONObject(json).optJSONObject("geofence")
+        } catch (e: Exception) {
+            null
+        }
     }
 
     private fun alarm(context: Context, kind: String, code: Int, arg: String = ""): PendingIntent {
@@ -381,9 +538,9 @@ object BgSchedule {
 class BgReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == BgSchedule.ACTION_ALARM) {
-            intent.getStringExtra(BgSchedule.EXTRA_KIND)?.let {
-                BgJobs.enqueue(context, it, intent.getStringExtra(BgSchedule.EXTRA_ARG) ?: "")
-            }
+            intent.getStringExtra(BgSchedule.EXTRA_KIND)
+                ?.takeIf { it != BgSchedule.KIND_REARM }
+                ?.let { BgJobs.enqueue(context, it, intent.getStringExtra(BgSchedule.EXTRA_ARG) ?: "") }
         }
         BgSchedule.apply(context)
     }
@@ -393,8 +550,10 @@ object BgJobs {
     private val ids = mapOf(
         "rollcall" to 1,
         "daily" to 2,
+        // One id for both: the newest campus event replaces a pending one, so
+        // an old on-campus fix can't run after "left campus" and re-share.
         "fix" to 3,
-        "left_campus" to 4,
+        "left_campus" to 3,
         "test_rollcall" to 5,
         "test_daily" to 6,
     )
@@ -614,11 +773,24 @@ object Notices {
     }
 }
 
-/** The campus geofence and, while inside it, background location updates. */
+/**
+ * The campus geofence and, while inside it, background location updates.
+ *
+ * Kept working by: re-registering on app open, boot, app update and a
+ * watchdog alarm (`BgSchedule.apply`); recording every result and error
+ * (`CampusState`, shown in Settings → Check campus sharing); treating a clear
+ * fix outside the circle as leaving when Android misses the exit; and
+ * clearing the shared building when sharing stops. The server also forgets a
+ * building 30 minutes after the last update, so a missed exit can't leave a
+ * stale building up for long.
+ */
 object Campus {
     const val ACTION_GEOFENCE = "dev.dioxus.main.CAMPUS_GEOFENCE"
     const val ACTION_LOCATION = "dev.dioxus.main.CAMPUS_LOCATION"
+    const val WATCHDOG_MS = 60 * 60_000L
+    const val RETRY_MS = 15 * 60_000L
     private const val FENCE_ID = "campus"
+    private const val TAG = "opennet"
 
     private fun intent(context: Context, action: String, code: Int): PendingIntent =
         PendingIntent.getBroadcast(
@@ -633,18 +805,29 @@ object Campus {
     private fun fenceIntent(context: Context) = intent(context, ACTION_GEOFENCE, 300)
     private fun locationIntent(context: Context) = intent(context, ACTION_LOCATION, 301)
 
-    private fun allowed(context: Context): Boolean {
-        fun has(p: String) = ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
-        return has(Manifest.permission.ACCESS_FINE_LOCATION) &&
-            (Build.VERSION.SDK_INT < 29 || has(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
-    }
+    private fun has(context: Context, p: String) =
+        ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
 
-    /** Registers the campus circle (`{lat, lon, radius_m}`), or removes it for null. */
+    private fun allowed(context: Context): Boolean =
+        has(context, Manifest.permission.ACCESS_FINE_LOCATION) &&
+            (Build.VERSION.SDK_INT < 29 || has(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+
+    /** The geofence is registered and no error came after it. */
+    fun healthy(context: Context): Boolean = CampusState.prefs(context).getBoolean("watching", false)
+
+    /**
+     * Registers the campus circle (`{lat, lon, radius_m}`), or removes it for
+     * null / without permission. Stopping after it was watching clears the
+     * shared building at once instead of leaving it for the server to expire.
+     */
     fun apply(context: Context, circle: JSONObject?) {
         val fences = LocationServices.getGeofencingClient(context)
         if (circle == null || !allowed(context)) {
+            val wasWatching = healthy(context) || CampusState.prefs(context).getBoolean("updates", false)
             fences.removeGeofences(fenceIntent(context))
             stopUpdates(context)
+            CampusState.stopped(context, if (circle == null) "" else "location permission missing")
+            if (wasWatching) BgJobs.enqueue(context, "left_campus", "")
             return
         }
         val fence = Geofence.Builder()
@@ -653,31 +836,144 @@ object Campus {
             .setExpirationDuration(Geofence.NEVER_EXPIRE)
             .setTransitionTypes(Geofence.GEOFENCE_TRANSITION_ENTER or Geofence.GEOFENCE_TRANSITION_EXIT)
             .build()
+        // Already inside when (re)registered: Android sends an enter at once,
+        // which also restarts location updates that were lost.
         val request = GeofencingRequest.Builder()
             .setInitialTrigger(GeofencingRequest.INITIAL_TRIGGER_ENTER)
             .addGeofence(fence)
             .build()
         try {
             fences.addGeofences(request, fenceIntent(context))
+                .addOnSuccessListener { CampusState.registered(context) }
+                .addOnFailureListener {
+                    // Location off (GEOFENCE_NOT_AVAILABLE), Play services
+                    // missing, ...: the watchdog tries again in 15 minutes.
+                    Log.w(TAG, "campus geofence not added: $it")
+                    CampusState.error(context, describe(it))
+                }
         } catch (e: SecurityException) {
-            // Permission withdrawn since `allowed`: nothing to watch.
+            CampusState.error(context, "location permission missing")
         }
+    }
+
+    private fun describe(e: Exception): String {
+        val code = (e as? com.google.android.gms.common.api.ApiException)?.statusCode
+            ?: return e.message ?: e.toString()
+        return if (code == GeofenceStatusCodes.GEOFENCE_NOT_AVAILABLE) "location is off"
+        else GeofenceStatusCodes.getStatusCodeString(code)
     }
 
     fun startUpdates(context: Context) {
         if (!allowed(context)) return
+        // High accuracy: fixes worse than 50 m are ignored (src/background/campus.rs).
         val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 5 * 60_000L)
             .setMinUpdateIntervalMillis(2 * 60_000L)
             .build()
         try {
             LocationServices.getFusedLocationProviderClient(context)
                 .requestLocationUpdates(request, locationIntent(context))
+            CampusState.updates(context, true)
         } catch (e: SecurityException) {
+            CampusState.error(context, "location permission missing")
         }
     }
 
     fun stopUpdates(context: Context) {
         LocationServices.getFusedLocationProviderClient(context).removeLocationUpdates(locationIntent(context))
+        CampusState.updates(context, false)
+    }
+
+    /** Metres from the campus centre minus the radius (negative = inside), or null without a circle. */
+    fun beyondEdge(context: Context, location: android.location.Location): Float? {
+        val circle = BgSchedule.geofence(context) ?: return null
+        val distance = FloatArray(1)
+        android.location.Location.distanceBetween(
+            circle.getDouble("lat"), circle.getDouble("lon"),
+            location.latitude, location.longitude, distance,
+        )
+        return distance[0] - circle.getDouble("radius_m").toFloat()
+    }
+
+    /** Everything Settings → Check campus sharing shows (times in Unix ms). */
+    fun status(context: Context): JSONObject {
+        val state = CampusState.prefs(context)
+        val location = context.getSystemService(android.location.LocationManager::class.java)
+        val power = context.getSystemService(PowerManager::class.java)
+        val activity = context.getSystemService(android.app.ActivityManager::class.java)
+        return JSONObject()
+            .put("now", System.currentTimeMillis())
+            .put("sdk", Build.VERSION.SDK_INT)
+            .put("fine", has(context, Manifest.permission.ACCESS_FINE_LOCATION))
+            .put("coarse", has(context, Manifest.permission.ACCESS_COARSE_LOCATION))
+            .put(
+                "background",
+                Build.VERSION.SDK_INT < 29 || has(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION),
+            )
+            .put("location_on", location != null && LocationManagerCompat.isLocationEnabled(location))
+            .put(
+                "play_services",
+                GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context) == ConnectionResult.SUCCESS,
+            )
+            .put("battery_unrestricted", power?.isIgnoringBatteryOptimizations(context.packageName) == true)
+            .put("background_restricted", Build.VERSION.SDK_INT >= 28 && activity?.isBackgroundRestricted == true)
+            .put("configured", BgSchedule.geofence(context) != null)
+            .put("watching", state.getBoolean("watching", false))
+            .put("registered_at", state.getLong("registered_at", 0))
+            .put("error", state.getString("error", "") ?: "")
+            .put("error_at", state.getLong("error_at", 0))
+            .put("transition", state.getString("transition", "") ?: "")
+            .put("transition_at", state.getLong("transition_at", 0))
+            .put("updates", state.getBoolean("updates", false))
+            .put("fix_at", state.getLong("fix_at", 0))
+            .put("fix_accuracy", state.getFloat("fix_accuracy", 0f).toDouble())
+            .put("fix_inside", state.getBoolean("fix_inside", false))
+    }
+}
+
+/**
+ * What the geofence last did, for Settings → Check campus sharing. Written
+ * and read in the main process only (the receivers run there), so plain
+ * SharedPreferences are consistent.
+ */
+object CampusState {
+    fun prefs(context: Context) = context.getSharedPreferences("opennet_campus", Context.MODE_PRIVATE)
+
+    private fun now() = System.currentTimeMillis()
+
+    fun registered(context: Context) {
+        prefs(context).edit().putBoolean("watching", true).putLong("registered_at", now()).apply()
+    }
+
+    fun error(context: Context, message: String) {
+        prefs(context).edit()
+            .putBoolean("watching", false)
+            .putString("error", message)
+            .putLong("error_at", now())
+            .apply()
+    }
+
+    fun stopped(context: Context, why: String) {
+        prefs(context).edit()
+            .putBoolean("watching", false)
+            .putString("error", why)
+            .putLong("error_at", if (why.isEmpty()) 0 else now())
+            .apply()
+    }
+
+    fun transition(context: Context, name: String) {
+        prefs(context).edit().putString("transition", name).putLong("transition_at", now()).apply()
+    }
+
+    fun updates(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("updates", on).apply()
+    }
+
+    fun fix(context: Context, accuracy: Float, inside: Boolean) {
+        prefs(context).edit()
+            .putLong("fix_at", now())
+            .putFloat("fix_accuracy", accuracy)
+            .putBoolean("fix_inside", inside)
+            .apply()
     }
 }
 
@@ -687,13 +983,27 @@ class CampusReceiver : BroadcastReceiver() {
         when (intent.action) {
             Campus.ACTION_GEOFENCE -> {
                 val event = GeofencingEvent.fromIntent(intent) ?: return
-                if (event.hasError()) return
+                if (event.hasError()) {
+                    // GEOFENCE_NOT_AVAILABLE: location was switched off and
+                    // Android dropped the geofence. Updates can't work either;
+                    // the watchdog registers again once location is back.
+                    val code = event.errorCode
+                    CampusState.error(
+                        context,
+                        if (code == GeofenceStatusCodes.GEOFENCE_NOT_AVAILABLE) "location is off"
+                        else GeofenceStatusCodes.getStatusCodeString(code),
+                    )
+                    if (code == GeofenceStatusCodes.GEOFENCE_NOT_AVAILABLE) Campus.stopUpdates(context)
+                    return
+                }
                 when (event.geofenceTransition) {
                     Geofence.GEOFENCE_TRANSITION_ENTER -> {
+                        CampusState.transition(context, "enter")
                         Campus.startUpdates(context)
                         event.triggeringLocation?.let { fix(context, it) }
                     }
                     Geofence.GEOFENCE_TRANSITION_EXIT -> {
+                        CampusState.transition(context, "exit")
                         Campus.stopUpdates(context)
                         BgJobs.enqueue(context, "left_campus", "")
                     }
@@ -705,7 +1015,20 @@ class CampusReceiver : BroadcastReceiver() {
         }
     }
 
+    /**
+     * One fix: shared as a grid spot, or, when it is outside the circle by
+     * more than its accuracy, handled as leaving (Android can miss the exit
+     * event: battery savers, location switched off and on).
+     */
     private fun fix(context: Context, location: android.location.Location) {
+        val beyond = Campus.beyondEdge(context, location)
+        CampusState.fix(context, location.accuracy, beyond != null && beyond <= 0f)
+        if (beyond == null || beyond > location.accuracy) {
+            CampusState.transition(context, "exit")
+            Campus.stopUpdates(context)
+            BgJobs.enqueue(context, "left_campus", "")
+            return
+        }
         BgJobs.enqueue(context, "fix", "${location.latitude},${location.longitude},${location.accuracy}")
     }
 }

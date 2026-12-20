@@ -4,6 +4,9 @@ use dioxus::prelude::*;
 
 use crate::features::auth::use_auth;
 use crate::features::courses::service;
+use crate::features::semester_status::{
+    self as semester, logic::courses_heading, SemesterNotice, Subject,
+};
 use crate::features::syllabus::service as syllabus;
 use crate::ui::layout::{Route, Screen, TopBar};
 use crate::ui::primitives::{
@@ -11,8 +14,11 @@ use crate::ui::primitives::{
 };
 use crate::ui::theme::{Space, Tone};
 
-/// Reads the cached courses at once; syncs only when the cache is empty or
-/// the user retries / pulls to refresh.
+/// Reads the cached courses at once; syncs when the cache is empty, when the
+/// saved courses are from a finished semester (to pick up the new
+/// registration), or when the user retries / pulls to refresh.
+/// A finished semester's courses are headed "Semester N · completed" under a
+/// notice saying the next semester's courses aren't on the portal yet.
 /// States: Loading (Skeleton), Ready, stale (content + warning Banner),
 /// Failed with no cache (`EmptyState` + Retry), no rows (`EmptyState`).
 #[component]
@@ -22,6 +28,8 @@ pub fn CoursesScreen() -> Element {
     let mut stored = use_signal(std::collections::HashMap::new);
     let mut syncing = use_signal(|| false);
     let mut error = use_signal(|| None::<String>);
+    let mut status = use_signal(semester::SemesterStatus::default);
+    let today = semester::service::today();
 
     let mut load = move |force: bool| {
         let Some(kit) = auth.kit() else {
@@ -33,7 +41,9 @@ pub fn CoursesScreen() -> Element {
             Err(e) => error.set(Some(e)),
         }
         stored.set(syllabus::index(&kit));
-        if !force && !rows.peek().is_empty() {
+        status.set(semester::service::status(&kit, today));
+        let finished = status.peek().is_finished(latest_semester(&rows.peek()));
+        if !force && !finished && !rows.peek().is_empty() {
             return;
         }
         syncing.set(true);
@@ -44,6 +54,7 @@ pub fn CoursesScreen() -> Element {
             }
             // sastrakit downloads new syllabi right after a Courses sync.
             stored.set(syllabus::index(&kit));
+            status.set(semester::service::status(&kit, today));
             error.set(match result {
                 Err(e) => Some(e),
                 Ok(()) if service::last_failed(&kit) => Some("The last refresh failed.".into()),
@@ -55,6 +66,13 @@ pub fn CoursesScreen() -> Element {
     use_hook(move || load(false));
 
     let has_rows = !rows.read().is_empty();
+    let shown_semester = latest_semester(&rows.read());
+    let st = status();
+    let heading = courses_heading(shown_semester, &st);
+    let notice = st
+        .finished
+        .filter(|_| st.is_finished(shown_semester))
+        .map(|f| semester::logic::notice(Subject::Courses, f, st.next, today));
     let body = if !has_rows && syncing() {
         rsx! {
             Card { Skeleton { height: 48, lines: 5 } }
@@ -75,6 +93,16 @@ pub fn CoursesScreen() -> Element {
     } else {
         rsx! {
             Stack { gap: Space::Md,
+                if let Some(message) = notice.clone() {
+                    SemesterNotice {
+                        message,
+                        on_check: move |()| {
+                            if !*syncing.peek() {
+                                load(true);
+                            }
+                        },
+                    }
+                }
                 if error().is_some() {
                     Banner {
                         tone: Tone::Warning,
@@ -83,7 +111,7 @@ pub fn CoursesScreen() -> Element {
                         on_action: move |()| load(true),
                     }
                 }
-                Section { title: "This semester",
+                Section { title: heading.clone(),
                     Card { padded: false,
                         for c in rows.read().iter() {
                             ListRow {
@@ -119,4 +147,9 @@ pub fn CoursesScreen() -> Element {
             {body}
         }
     }
+}
+
+/// Semester of the shown courses (they all share the latest one).
+fn latest_semester(rows: &[sastrakit::CourseView]) -> Option<u8> {
+    rows.iter().filter_map(|c| c.semester_no).max()
 }

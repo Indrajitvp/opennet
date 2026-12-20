@@ -13,7 +13,7 @@ check it. Code: `src/background/` (Rust) and the background section of
 | Exam reminders | Same evening alarm as the daily summary (runs if either is on) | Refreshes an out-of-date exam schedule, adds the dates you set for exams announced by circular (labs and others), posts "Exam tomorrow: …", or "… in 3 days" when nothing is tomorrow |
 | Class alerts | At each minute an alert needs (class start minus its lead, per alert and day) | Looks up today's classes in the saved timetable and academic calendar; posts each alert whose class starts then on a day the student picked. No network needed. |
 | Campus fix | While inside the campus geofence, about every 5 minutes | Turns a GPS fix into a building and shares it with friends |
-| Left campus | Geofence exit | Clears your building |
+| Left campus | Geofence exit, a fix clearly outside campus, or sharing turned off | Clears your building |
 
 Roll-call time comes from your details: hosteller and female 6:30 PM,
 hosteller and male 9:30 PM, nothing otherwise. The times are spread per phone
@@ -54,6 +54,41 @@ without it), `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, and for campus
 sharing fine plus background location. `tools/android-release.sh` fails the
 build if one is missing. The app asks for notifications at every launch
 until they are allowed.
+
+## Campus geofence
+
+One circle around every mapped place plus 150 m (`campus::geofence`),
+registered with Play services' geofencing (`Campus` in MainActivity.kt).
+Enter starts location updates (high accuracy, about every 5 minutes); exit
+stops them and clears your building. What keeps it working:
+
+- **Re-registered** on every app open, after a reboot or app update, and by a
+  watchdog alarm: hourly while healthy, every 15 minutes after a failure.
+  Android drops geofences when location is switched off and never says when
+  it is back on, so the watchdog is what brings it back without opening
+  the app. Registering while already inside sends an enter at once, which
+  also restarts lost location updates.
+- **Every result recorded** (`CampusState`): registered, errors such as
+  "location is off" (`GEOFENCE_NOT_AVAILABLE`), the last enter/exit, the last
+  fix. Settings → Notifications → **Check campus sharing** shows them with
+  the live permission, location, Play services and battery state, and a
+  button that fixes each failed item.
+- **Missed exits:** a fix outside the circle by more than its accuracy is
+  handled as leaving (updates stop, building cleared). The server also
+  forgets a building 30 minutes after the last update.
+- **No stale re-share:** fix and left-campus jobs share one JobScheduler id,
+  so the newest campus event replaces a pending older one.
+- **Sharing off or permission withdrawn:** the geofence is removed and your
+  building cleared at once.
+- **Permission:** while sharing is on, the app asks for "Allow all the time"
+  on every launch until granted, with an explanation first; when Android stops
+  showing its prompt it offers the settings page, and it says when only
+  approximate location is allowed (the geofence needs precise).
+
+Known limit: in deep Doze (phone still and screen off for a long time)
+Android delays location updates to its maintenance windows, so a building can
+expire on the server during a long, still lecture and come back with the next
+fix.
 
 ## Checking it
 

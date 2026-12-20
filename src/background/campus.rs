@@ -100,6 +100,50 @@ pub fn save_last_sent(code: Option<&str>, at: i64) {
     }
 }
 
+/// Why the last background send failed, kept until a send succeeds (for
+/// Settings → Check campus sharing).
+const LAST_ERROR_FILE: &str = "presence-last-error.json";
+
+#[derive(Serialize, serde::Deserialize)]
+struct LastError {
+    message: String,
+    at: i64,
+}
+
+/// `(message, unix secs)` of the last failed background send, if the latest
+/// attempt failed.
+pub fn last_error() -> Option<(String, i64)> {
+    let dir = crate::ui::theme::prefs::data_dir()?;
+    let text = std::fs::read_to_string(dir.join(LAST_ERROR_FILE)).ok()?;
+    let e: LastError = serde_json::from_str(&text).ok()?;
+    Some((e.message, e.at))
+}
+
+/// Records a failed send (`Some`) or clears it after a success (`None`).
+pub fn save_last_error(error: Option<(&str, i64)>) {
+    let Some(dir) = crate::ui::theme::prefs::data_dir() else {
+        return;
+    };
+    let path = dir.join(LAST_ERROR_FILE);
+    let result = match error {
+        None => match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        },
+        Some((message, at)) => {
+            let json = serde_json::to_string(&LastError {
+                message: message.to_owned(),
+                at,
+            })
+            .unwrap_or_default();
+            std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, json))
+        }
+    };
+    if let Err(e) = result {
+        log::warn!("background: could not save the last share error: {e}");
+    }
+}
+
 /// Circle around `(lon, lat)` points; a 1 km circle at (0, 0) for none.
 pub fn bounding_circle(points: impl Iterator<Item = (f64, f64)> + Clone) -> Circle {
     let (mut min_lat, mut max_lat, mut min_lon, mut max_lon) =

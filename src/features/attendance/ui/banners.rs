@@ -2,6 +2,7 @@
 
 use dioxus::prelude::*;
 
+use crate::features::semester_status::SemesterNotice;
 use crate::ui::primitives::{Banner, IconName};
 use crate::ui::theme::Tone;
 
@@ -19,16 +20,21 @@ pub fn marks_note(od: u32, absent: u32) -> Option<String> {
     (!parts.is_empty()).then(|| format!("Numbers include your {}.", parts.join(" and ")))
 }
 
-/// Warning shown above cached data when the last refresh failed, and a note
-/// when the numbers include the student's own marks (never changed silently).
+/// Warning shown above cached data when the last refresh failed, a notice
+/// when the attendance is from a finished semester, and a note when the
+/// numbers include the student's own marks (never changed silently).
 #[component]
 pub fn AttendanceBanners(
     stale_since: Option<String>,
     on_retry: EventHandler<()>,
     #[props(default)] od_marks: u32,
     #[props(default)] absent_marks: u32,
+    #[props(default)] semester_note: Option<String>,
 ) -> Element {
     rsx! {
+        if let Some(message) = semester_note {
+            SemesterNotice { message }
+        }
         if let Some(when) = stale_since {
             Banner {
                 tone: Tone::Warning,

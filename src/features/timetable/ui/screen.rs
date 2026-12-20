@@ -23,6 +23,7 @@ use crate::background::class_alerts::{self, ClassAlert, ClassAlerts};
 use crate::background::prefs;
 use crate::features::account::use_account;
 use crate::features::auth::use_auth;
+use crate::features::semester_status::{self as semester_status, SemesterNotice, Subject};
 use crate::features::timetable::logic::{
     add_days, day_order_for, format_range, resolve_day, split_choices, weekday_of, with_pick,
     SplitChoice,
@@ -375,10 +376,20 @@ fn split_groups(state: TimetableState) -> Vec<SplitChoice> {
 fn TimetableBody() -> Element {
     let state = use_timetable_state();
     let service = use_context::<TimetableService>();
+    let check_service = service.clone();
     let retry = move |_| {
         let service = service.clone();
         spawn(async move { state.refresh(service).await });
     };
+    // Changeover notice, recomputed only when the loaded timetable changes.
+    let auth = use_auth();
+    let notice = use_memo(move || {
+        let codes: Vec<String> = match &*state.load.read() {
+            LoadState::Ready { data, .. } => data.courses.iter().map(|c| c.code.clone()).collect(),
+            _ => return None,
+        };
+        finished_note(&auth.kit()?, &codes)
+    });
     let load = state.load.read().clone();
     match load {
         LoadState::Loading => rsx! { TimetableLoading {} },
@@ -394,6 +405,15 @@ fn TimetableBody() -> Element {
             if let Some(error) = last_error {
                 StaleBanner { error, fetched_at: data.fetched_at }
             }
+            if let Some(message) = notice() {
+                SemesterNotice {
+                    message,
+                    on_check: move |()| {
+                        let service = check_service.clone();
+                        spawn(async move { state.refresh(service).await });
+                    },
+                }
+            }
             TimetableHeader {
                 view: *state.view.read(),
                 on_view: move |mode| state.set_view(mode),
@@ -405,6 +425,22 @@ fn TimetableBody() -> Element {
             }
         },
     }
+}
+
+/// "Timetable not updated for semester N" while the saved timetable's
+/// courses are mostly the finished semester's.
+fn finished_note(kit: &sastrakit::Sastrakit, timetable_codes: &[String]) -> Option<String> {
+    use semester_status::logic::{notice, timetable_is_old};
+    use semester_status::service::{course_codes, newer_course_codes, status, today};
+    let today = today();
+    let st = status(kit, today);
+    let finished = st.finished?;
+    timetable_is_old(
+        timetable_codes,
+        &course_codes(kit, finished),
+        &newer_course_codes(kit, finished),
+    )
+    .then(|| notice(Subject::Timetable, finished, st.next, today))
 }
 
 fn current_weekday(today: LocalDate, week_start: LocalDate) -> Option<Weekday> {

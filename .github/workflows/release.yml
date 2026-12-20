@@ -16,20 +16,41 @@ name: Release
 # - push to master: only if the `version` in Cargo.toml has no `v<version>` tag
 #   yet. Bumping the version and merging to master is all a release needs.
 # - push of a tag `v*`: always (the tag must match Cargo.toml's version).
-# - Actions tab → Release → Run workflow: builds everything; publishes only if
-#   the version is new, otherwise the files are left as workflow artifacts.
+# - Actions tab → Release → Run workflow (or `just build <platform>`): builds
+#   the chosen platforms; publishes only if all three were built and the
+#   version is new, otherwise the files are left as workflow artifacts.
+#
+# Dev builds (forks) take shortcuts the official app never takes:
+# - Run workflow builds one platform when asked (input `platforms`).
+# - profile "fast" (the default for Run workflow in a fork): no LTO and
+#   parallel codegen, which compiles minutes faster; the app runs a little
+#   slower, fine for testing. Pushes, tags and the official repo always
+#   build with the full release profile.
+# - No farewell APK (only the official app has pre-1.1 installs to move).
 
 on:
   push:
     branches: [master]
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      platforms:
+        description: "What to build (publishing needs all)"
+        type: choice
+        options: [all, android, windows, linux]
+        default: all
+      profile:
+        description: "fast: quicker compile, slower app (dev builds only); full: the release profile"
+        type: choice
+        options: [fast, full]
+        default: fast
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  # Per platform, so `just build android` and `just build windows` run side by side.
+  group: release-${{ github.ref }}-${{ inputs.platforms || 'all' }}
   cancel-in-progress: false
 
 env:
@@ -44,6 +65,12 @@ env:
   # Variables. If they are missing, the build fails (see the plan job).
   SUPABASE_URL: ${{ vars.SUPABASE_URL }}
   SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+  # Build channel (src/core/channel.rs). Forks build dev apps: developer
+  # tools on, and updates only from the public repo in the DEV_RELEASES_REPO
+  # variable (a private fork's own releases can't be read by the app). With
+  # no DEV_RELEASES_REPO, dev builds don't check for updates.
+  OPENNET_DEV_BUILD: ${{ github.repository != 'Opennet-sastra/opennet' && '1' || '' }}
+  OPENNET_UPDATE_REPO: ${{ github.repository == 'Opennet-sastra/opennet' && 'Opennet-sastra/opennet' || vars.DEV_RELEASES_REPO }}
 
 jobs:
   plan:
@@ -54,10 +81,17 @@ jobs:
       tag: ${{ steps.v.outputs.tag }}
       build: ${{ steps.v.outputs.build }}
       publish: ${{ steps.v.outputs.publish }}
+      android: ${{ steps.v.outputs.android }}
+      windows: ${{ steps.v.outputs.windows }}
+      linux: ${{ steps.v.outputs.linux }}
+      fast: ${{ steps.v.outputs.fast }}
     steps:
       - uses: actions/checkout@v4
       - id: v
         shell: bash
+        env:
+          INPUT_PLATFORMS: ${{ inputs.platforms }}
+          INPUT_PROFILE: ${{ inputs.profile }}
         run: |
           set -euo pipefail
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -78,9 +112,25 @@ jobs:
             *)
               build=true; publish=$([ "$exists" = false ] && echo true || echo false) ;;
           esac
+          # Which platforms; a release needs all three, so a partial run never publishes.
+          platforms="${INPUT_PLATFORMS:-all}"
+          for p in android windows linux; do
+            on=$([ "$platforms" = all ] || [ "$platforms" = "$p" ] && echo true || echo false)
+            echo "$p=$on" >> "$GITHUB_OUTPUT"
+          done
+          [ "$platforms" = all ] || publish=false
+
+          # Fast profile: Run workflow in a fork only (never pushes, tags or the official repo).
+          fast=false
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$GITHUB_REPOSITORY" != "Opennet-sastra/opennet" ] \
+             && [ "${INPUT_PROFILE:-fast}" = fast ]; then
+            fast=true
+          fi
+          echo "fast=$fast" >> "$GITHUB_OUTPUT"
+
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
-          echo "### $tag — build: $build, publish: $publish (tag already exists: $exists)" >> "$GITHUB_STEP_SUMMARY"
+          echo "### $tag — build: $build ($platforms, $([ "$fast" = true ] && echo fast || echo full) profile), publish: $publish (tag already exists: $exists)" >> "$GITHUB_STEP_SUMMARY"
       - name: Check the Supabase variables
         if: steps.v.outputs.build == 'true'
         shell: bash
@@ -93,7 +143,7 @@ jobs:
   linux:
     name: Linux x86_64
     needs: plan
-    if: needs.plan.outputs.build == 'true'
+    if: needs.plan.outputs.build == 'true' && needs.plan.outputs.linux == 'true'
     # Oldest supported runner, so the binary runs on older glibc versions too.
     runs-on: ubuntu-22.04
     steps:
@@ -114,9 +164,21 @@ jobs:
       - name: Install Rust (from rust-toolchain.toml)
         run: rustup show active-toolchain || rustup toolchain install
 
+      # Dev "fast" profile: overrides Cargo.toml's release profile (fat LTO,
+      # one codegen unit) through cargo's environment variables.
+      - name: Fast compile profile (dev)
+        if: needs.plan.outputs.fast == 'true'
+        shell: bash
+        run: |
+          {
+            echo "CARGO_PROFILE_RELEASE_LTO=false"
+            echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16"
+            echo "CARGO_PROFILE_RELEASE_OPT_LEVEL=2"
+          } >> "$GITHUB_ENV"
+
       - uses: Swatinem/rust-cache@v2
         with:
-          key: release
+          key: release${{ needs.plan.outputs.fast == 'true' && '-fast' || '' }}
 
       - uses: cargo-bins/cargo-binstall@main
 
@@ -135,8 +197,8 @@ jobs:
           [ -n "$deb" ] || { echo "::error::No .deb found under target/dx"; exit 1; }
           mkdir -p dist
           cp "$deb" "dist/opennet-${{ needs.plan.outputs.tag }}-linux-amd64.deb"
-          cp "$deb" dist/opennet-linux-amd64.deb
-          dpkg-deb --info dist/opennet-linux-amd64.deb | sed -n '1,20p'
+          if [ "${{ needs.plan.outputs.publish }}" = true ]; then cp "$deb" dist/opennet-linux-amd64.deb; fi
+          dpkg-deb --info "$deb" | sed -n '1,20p'
           ls -lh dist/*.deb
 
       - uses: actions/upload-artifact@v4
@@ -148,7 +210,7 @@ jobs:
   windows:
     name: Windows x86_64
     needs: plan
-    if: needs.plan.outputs.build == 'true'
+    if: needs.plan.outputs.build == 'true' && needs.plan.outputs.windows == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -162,9 +224,21 @@ jobs:
       - name: Install Rust (from rust-toolchain.toml)
         run: rustup show active-toolchain; if ($LASTEXITCODE -ne 0) { rustup toolchain install }
 
+      # Dev "fast" profile: overrides Cargo.toml's release profile (fat LTO,
+      # one codegen unit) through cargo's environment variables.
+      - name: Fast compile profile (dev)
+        if: needs.plan.outputs.fast == 'true'
+        shell: bash
+        run: |
+          {
+            echo "CARGO_PROFILE_RELEASE_LTO=false"
+            echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16"
+            echo "CARGO_PROFILE_RELEASE_OPT_LEVEL=2"
+          } >> "$GITHUB_ENV"
+
       - uses: Swatinem/rust-cache@v2
         with:
-          key: release
+          key: release${{ needs.plan.outputs.fast == 'true' && '-fast' || '' }}
 
       - uses: cargo-bins/cargo-binstall@main
 
@@ -185,7 +259,7 @@ jobs:
           [ -n "$setup" ] || { echo "::error::No NSIS installer found under target/dx"; exit 1; }
           mkdir -p dist
           cp "$setup" "dist/opennet-${{ needs.plan.outputs.tag }}-windows-x86_64-setup.exe"
-          cp "$setup" dist/opennet-windows-x86_64-setup.exe
+          if [ "${{ needs.plan.outputs.publish }}" = true ]; then cp "$setup" dist/opennet-windows-x86_64-setup.exe; fi
           ls -lh dist/*.exe
 
       - uses: actions/upload-artifact@v4
@@ -197,7 +271,7 @@ jobs:
   android:
     name: Android arm64
     needs: plan
-    if: needs.plan.outputs.build == 'true'
+    if: needs.plan.outputs.build == 'true' && needs.plan.outputs.android == 'true'
     runs-on: ubuntu-latest
     env:
       KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -223,15 +297,39 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustup target add aarch64-linux-android
 
+      # Dev "fast" profile: overrides Cargo.toml's release profile (fat LTO,
+      # one codegen unit) through cargo's environment variables.
+      - name: Fast compile profile (dev)
+        if: needs.plan.outputs.fast == 'true'
+        shell: bash
+        run: |
+          {
+            echo "CARGO_PROFILE_RELEASE_LTO=false"
+            echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16"
+            echo "CARGO_PROFILE_RELEASE_OPT_LEVEL=2"
+          } >> "$GITHUB_ENV"
+
       - uses: Swatinem/rust-cache@v2
         with:
-          key: release-android
+          key: release-android${{ needs.plan.outputs.fast == 'true' && '-fast' || '' }}
+
+      # The NDK (~1 GB) is cached between runs instead of downloaded each time.
+      - name: Restore the Android NDK
+        id: ndk-cache
+        uses: actions/cache@v4
+        with:
+          path: /usr/local/lib/android/sdk/ndk/${{ env.NDK_VERSION }}
+          key: ndk-${{ runner.os }}-${{ env.NDK_VERSION }}
 
       - name: Install the Android NDK
         run: |
           set -euo pipefail
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" >/dev/null
+          if [ "${{ steps.ndk-cache.outputs.cache-hit }}" != true ] || [ ! -d "$ANDROID_HOME/ndk/$NDK_VERSION" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" >/dev/null
+          else
+            echo "NDK $NDK_VERSION restored from cache"
+          fi
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
 
       - uses: cargo-bins/cargo-binstall@main
@@ -281,21 +379,23 @@ jobs:
 
       # dx's own APK is a Gradle debug build with the Dioxus template icon and
       # versionCode 1; tools/android-release.sh rebuilds it as a real release.
-      # The same file is also saved under a name that never changes, so
-      # releases/latest/download/opennet-arm64.apk always serves the newest
-      # build (Share screen QR code, website, in-app updates).
+      # For a release the same file is also saved under a name that never
+      # changes, so releases/latest/download/opennet-arm64.apk always serves
+      # the newest build (Share screen QR code, website, in-app updates).
+      # Test builds (no release) attach just one copy.
       - name: Release APK (our icons, versionCode, R8), signed
         run: |
           set -euo pipefail
           out="dist/opennet-${{ needs.plan.outputs.tag }}-arm64.apk"
           tools/android-release.sh "$out"
           tools/android-sign.sh "$out"
-          cp "$out" dist/opennet-arm64.apk
+          if [ "${{ needs.plan.outputs.publish }}" = true ]; then cp "$out" dist/opennet-arm64.apk; fi
 
       # The old package's last update: one "opennet moved" screen, alarms and
       # geofence cleared. Uploaded under the old stable name, which is what
       # the in-app updater of every pre-1.1 install downloads.
       - name: Farewell APK (old package)
+        if: env.OPENNET_DEV_BUILD != '1'
         run: |
           set -euo pipefail
           bash /tmp/set-package.sh "${{ steps.pkg.outputs.old }}"
@@ -351,3 +451,21 @@ jobs:
             Each file is also attached with the version in its name. `SHA256SUMS.txt` lists the checksums.
 
             `opennet-android-arm64.apk` is not this app: it is the last update of the pre-1.1 Android package, which tells those installs to switch to `opennet-arm64.apk`.
+
+      # Dev builds: the same files as a release in the public releases-only
+      # repo the dev app updates from (DEV_RELEASES_REPO, e.g.
+      # megabyte44/opennet-dev-releases). DEV_RELEASES_TOKEN: a fine-grained
+      # token with "Contents: read and write" on that repo only.
+      - name: Publish to the public dev releases repo
+        if: github.repository != 'Opennet-sastra/opennet' && vars.DEV_RELEASES_REPO != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: ${{ vars.DEV_RELEASES_REPO }}
+          token: ${{ secrets.DEV_RELEASES_TOKEN }}
+          tag_name: ${{ needs.plan.outputs.tag }}
+          name: opennet ${{ needs.plan.outputs.tag }} (dev)
+          prerelease: false
+          make_latest: true
+          files: dist/*
+          body: |
+            Dev build of opennet ${{ needs.plan.outputs.tag }}. Installs next to the main app (package ending in `.dev`). Android: `opennet-arm64.apk`.

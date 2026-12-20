@@ -18,9 +18,12 @@ use crate::ui::theme::Tone;
 use logic::{check_due, offer, UpdateInfo};
 use service::UpdatePrefs;
 
-/// The official repository's release list.
-pub const RELEASES_API: &str =
-    "https://api.github.com/repos/Opennet-sastra/opennet/releases?per_page=10";
+/// Release list of the repo this build updates from (`core::channel`);
+/// `None` in a dev build with no public releases repo.
+pub fn releases_api() -> Option<String> {
+    crate::core::channel::update_repo()
+        .map(|repo| format!("https://api.github.com/repos/{repo}/releases?per_page=10"))
+}
 
 /// Release asset name that never changes, so one link always downloads the
 /// newest APK (`release.yml` uploads it next to the versioned file). The old
@@ -111,7 +114,10 @@ pub fn use_update_provider() -> UpdateState {
     });
     use_hook(move || {
         let prefs = state.prefs.peek().clone();
-        if prefs.enabled && check_due(prefs.last_check, service::now_unix()) {
+        if releases_api().is_some()
+            && prefs.enabled
+            && check_due(prefs.last_check, service::now_unix())
+        {
             spawn(async move {
                 if let Err(e) = state.check_now().await {
                     log::info!("update: daily check failed: {e}");
@@ -162,6 +168,16 @@ pub fn UpdatesRows() -> Element {
         offer(prefs.latest.as_ref(), CURRENT, None).cloned()
     };
     let checking = state.checking();
+    let suffix = crate::core::channel::version_suffix();
+    if releases_api().is_none() {
+        return rsx! {
+            ListRow {
+                title: "Updates",
+                subtitle: "Version {CURRENT}{suffix}. Dev builds don't check for updates: install new ones from the dev repo's releases.",
+                leading: IconName::Info,
+            }
+        };
+    }
     rsx! {
         ListRow {
             title: "Check for updates every day",
@@ -178,7 +194,7 @@ pub fn UpdatesRows() -> Element {
         }
         ListRow {
             title: if checking { "Checking…" } else { "Check for updates now" },
-            subtitle: "You have version {CURRENT}",
+            subtitle: "You have version {CURRENT}{suffix}",
             leading: IconName::Info,
             disabled: checking,
             onclick: move |_| {

@@ -17,9 +17,10 @@ version do nothing (the run finishes in a few seconds).
 Other ways to start it:
 
 - **Push a tag** `v<version>` that matches `Cargo.toml` (`git tag v0.2.0 && git push origin v0.2.0`).
-- **Actions tab → Release → Run workflow.** Builds everything. If the version
-  is new it also publishes; otherwise the files are attached to the run as
-  artifacts, which is handy for testing a build without releasing it.
+- **Actions tab → Release → Run workflow.** Builds the platforms you pick
+  (`platforms`: all, android, windows or linux). If all three are built and
+  the version is new it also publishes; otherwise the files are attached to
+  the run as artifacts, which is handy for testing a build without releasing it.
 
 Every release is marked as the latest release (never a pre-release), so the
 permanent download links below always point at it.
@@ -35,9 +36,18 @@ feature branch ──PR (squash)──► dev main ──just publish──► p
 
 1. Branch from `main`, commit, push, open a PR in the dev repo. CI runs on it.
 2. Squash-merge into `main`, so `main` keeps one clean commit per change.
-3. `just build-all` runs the Release workflow on the dev repo for the current
-   branch: a `.dev` APK, the Windows installer and the Linux `.deb`, attached to
-   the run (or to a private release there when the version is new).
+3. Test builds of the current branch, run on the dev repo and attached to the run:
+   - `just build` (Android) or `just build windows` / `just build linux`:
+     one platform, compiled with the **fast** profile (no LTO, parallel
+     codegen: minutes quicker, the app a little slower) and no farewell APK.
+     `just build android full` uses the real release profile. A
+     single-platform run never publishes.
+   - `just build-all`: all three, full release profile (and a private
+     release there when the version is new).
+   - `just ci`: fmt, clippy and tests for the branch without opening a PR.
+   - Map changes need no build at all: preview them with opennet-map's
+     `tools/map-preview/serve.py`, or point a dev build at it (Settings →
+     Developer tools → Live map URL, `src/features/campus_map/live.rs`).
 4. To release: bump `version` in `Cargo.toml` on `main`, push, wait for CI,
    then `just publish` (`--dry-run` first if you like). It checks that `main`
    is clean, pushed and green, that the version is new, that no private file is
@@ -49,6 +59,24 @@ feature branch ──PR (squash)──► dev main ──just publish──► p
 
 Remotes in the dev clone: `origin` = the dev repo, `upstream` = the public
 repo.
+
+### Dev builds vs the official app
+
+`src/core/channel.rs`, set by the Release workflow from the repo it runs in:
+
+| | Official (`Opennet-sastra/opennet`) | Dev (any fork) |
+|---|---|---|
+| Package | `io.github.opennet_sastra.opennet` | same + `.dev` (installs next to it) |
+| Settings → Developer tools, map simulator, live map URL | hidden | shown |
+| Update check | this repo's releases | the public repo in the `DEV_RELEASES_REPO` variable; none if unset |
+
+A private dev repo's releases can't be read by the app (no token ships in
+an APK). For in-app updates of dev builds, create a public, empty repo (e.g.
+`megabyte44/opennet-dev-releases`), set the dev repo's Actions **variable**
+`DEV_RELEASES_REPO` to it and the **secret** `DEV_RELEASES_TOKEN` to a
+fine-grained token with "Contents: read and write" on that repo only. Each
+dev release is then also published there. Local debug builds show the
+developer tools and check the official repo.
 
 ## What gets published
 

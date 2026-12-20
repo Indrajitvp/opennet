@@ -4,6 +4,7 @@
 mod account;
 mod app;
 mod appearance;
+mod campus_check;
 mod notifications;
 mod row;
 mod screen;

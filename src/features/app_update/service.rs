@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::logic::{pick_release, ReleaseDto, UpdateInfo};
-use super::RELEASES_API;
+use super::releases_api;
 
 /// Persisted update settings and the last check's result.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,11 +68,12 @@ pub fn now_unix() -> i64 {
     chrono::Utc::now().timestamp()
 }
 
-/// Asks GitHub for the official repo's recent releases and returns the
-/// newest one (whether or not it is newer than this build).
+/// Asks GitHub for the update repo's recent releases (`core::channel`) and
+/// returns the newest one (whether or not it is newer than this build).
 pub async fn fetch_latest() -> Result<Option<UpdateInfo>, String> {
+    let api = releases_api().ok_or("This dev build doesn't check for updates.")?;
     let response = reqwest::Client::new()
-        .get(RELEASES_API)
+        .get(api)
         .header(reqwest::header::USER_AGENT, "opennet-app")
         .header(reqwest::header::ACCEPT, "application/vnd.github+json")
         .timeout(std::time::Duration::from_secs(15))

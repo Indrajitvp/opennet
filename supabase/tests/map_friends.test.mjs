@@ -158,8 +158,13 @@ test("ghost mode forgets your zone and stores nothing new", async () => {
   assert.deepEqual(await admin(db, "select * from public.presence"), []);
   await as(db, A, "select public.set_my_zone('SOC')");
   assert.deepEqual(await admin(db, "select * from public.presence"), []);
-  const [row] = await as(db, B, "select zone_id from public.friends_presence()");
+  const [row] = await as(db, B, "select zone_id, ghost from public.friends_presence()");
   assert.equal(row.zone_id, null);
+  assert.equal(row.ghost, true); // friends see that you are hidden
+
+  await as(db, A, "update public.profiles set sharing = true where id = $1", [A]);
+  const [back] = await as(db, B, "select ghost from public.friends_presence()");
+  assert.equal(back.ghost, false);
 });
 
 test("clients can't write tables directly or touch others' profiles", async () => {

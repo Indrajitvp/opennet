@@ -372,9 +372,14 @@ pub fn day_hours(kit: &Sastrakit, date: LocalDate) -> (Vec<Planned>, Vec<MarkedH
 async fn share(zone: Option<&str>) -> bool {
     use crate::features::campus_map::presence::set_my_zone_stored;
     match set_my_zone_stored(zone).await {
-        Ok(()) => true,
+        Ok(()) => {
+            campus::save_last_error(None);
+            true
+        }
         Err(e) => {
-            log::warn!("background: could not share zone: {}", e.message());
+            let message = e.message();
+            log::warn!("background: could not share zone: {message}");
+            campus::save_last_error(Some((&message, now_unix())));
             false
         }
     }

@@ -16,8 +16,10 @@ const ENABLED_FILE: &str = "dev-simulator";
 
 /// Whether the map shows "Location simulator".
 pub fn simulator_enabled() -> bool {
-    cfg!(debug_assertions)
-        || crate::ui::theme::prefs::data_dir().is_some_and(|d| d.join(ENABLED_FILE).exists())
+    // Never in the official app, even if it was switched on in a dev build.
+    crate::core::channel::DEVELOPER_TOOLS
+        && (cfg!(debug_assertions)
+            || crate::ui::theme::prefs::data_dir().is_some_and(|d| d.join(ENABLED_FILE).exists()))
 }
 
 /// Turns the map's simulator entry on or off (Settings → Developer tools).

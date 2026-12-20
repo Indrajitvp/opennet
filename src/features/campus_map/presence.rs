@@ -28,6 +28,8 @@ pub struct FriendPresence {
     pub zone_id: Option<String>,
     /// Unix seconds.
     pub updated_at: Option<i64>,
+    /// The friend turned sharing off (ghost mode): no place, on purpose.
+    pub ghost: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,6 +71,9 @@ struct Row {
     avatar_url: Option<String>,
     zone_id: Option<String>,
     updated_at: Option<String>,
+    /// Missing before the `map_friends_ghost` migration: not ghost.
+    #[serde(default)]
+    ghost: bool,
 }
 
 /// Parses the `friends_presence` response body.
@@ -85,25 +90,38 @@ pub fn parse(body: &str) -> Result<Vec<FriendPresence>, String> {
                 .updated_at
                 .and_then(|t| chrono::DateTime::parse_from_rfc3339(&t).ok())
                 .map(|t| t.timestamp()),
+            ghost: r.ghost,
         })
         .collect())
 }
 
-/// Friends with a known zone first, then most recently updated, then by name.
+/// Friends with a known zone first, ghosts last, then most recently
+/// updated, then by name.
 pub fn sorted(mut v: Vec<FriendPresence>) -> Vec<FriendPresence> {
     v.sort_by(|a, b| {
         (
             a.zone_id.is_none(),
+            a.ghost,
             Reverse(a.updated_at),
             a.name.to_lowercase(),
         )
             .cmp(&(
                 b.zone_id.is_none(),
+                b.ghost,
                 Reverse(b.updated_at),
                 b.name.to_lowercase(),
             ))
     });
     v
+}
+
+/// What a friend row says when there is no place to show.
+pub fn no_place_label(friend: &FriendPresence) -> &'static str {
+    if friend.ghost {
+        "Ghost mode · location hidden"
+    } else {
+        "Not on campus right now"
+    }
 }
 
 /// "just now", "5 min ago", "1 h ago".
@@ -399,6 +417,7 @@ mod tests {
             avatar_url: None,
             zone_id: zone.map(str::to_owned),
             updated_at: at,
+            ghost: false,
         }
     }
 
@@ -417,6 +436,21 @@ mod tests {
         assert_eq!(v[1].avatar_url.as_deref(), Some("https://x/y.png"));
         assert!(parse("not json").is_err());
         assert_eq!(parse("[]").unwrap(), Vec::new());
+    }
+
+    #[test]
+    fn ghost_friends_are_labelled_and_sorted_last() {
+        let body = r#"[
+          {"friend_id":"g","display_name":"Gita","avatar_url":null,
+           "zone_id":null,"updated_at":null,"ghost":true},
+          {"friend_id":"o","display_name":"Om","avatar_url":null,
+           "zone_id":null,"updated_at":null}]"#;
+        let v = parse(body).unwrap();
+        assert!(v[0].ghost && !v[1].ghost, "missing ghost reads as false");
+        assert_eq!(no_place_label(&v[0]), "Ghost mode · location hidden");
+        assert_eq!(no_place_label(&v[1]), "Not on campus right now");
+        let names: Vec<String> = sorted(v).into_iter().map(|f| f.name).collect();
+        assert_eq!(names, ["Om", "Gita"]);
     }
 
     #[test]

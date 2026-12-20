@@ -34,6 +34,7 @@ use crate::features::attendance::semester_progress::model::SemesterProgress;
 use crate::features::attendance::semester_progress::service as semester_service;
 use crate::features::attendance::service::{self, AttendanceError};
 use crate::features::auth::use_auth;
+use crate::features::semester_status::{self as semester_status, Subject};
 use crate::ui::layout::{use_toast, Screen, TopBar};
 use crate::ui::primitives::{Button, ButtonVariant, Card, EmptyState, IconName, Skeleton, Stack};
 use crate::ui::theme::{Space, Tone};
@@ -50,6 +51,32 @@ fn when(unix: i64) -> String {
     )
 }
 
+/// The changeover notice when `rows` belong to a finished semester: by their
+/// semester number, or (untagged rows) by their course codes.
+fn finished_note(kit: &sastrakit::Sastrakit, rows: &[AttendanceRecord]) -> Option<String> {
+    use semester_status::logic::{notice, timetable_is_old};
+    use semester_status::service::{course_codes, newer_course_codes, status, today};
+    if rows.is_empty() {
+        return None;
+    }
+    let today = today();
+    let st = status(kit, today);
+    let finished = st.finished?;
+    let tagged = rows.iter().filter_map(|r| r.semester_no).max();
+    let old = match tagged {
+        Some(_) => st.is_finished(tagged),
+        None => {
+            let codes: Vec<String> = rows.iter().map(|r| r.course_code.clone()).collect();
+            timetable_is_old(
+                &codes,
+                &course_codes(kit, finished),
+                &newer_course_codes(kit, finished),
+            )
+        }
+    };
+    old.then(|| notice(Subject::Attendance, finished, st.next, today))
+}
+
 /// Layout: stale Banner -> SummaryCard -> "Bunk planner" toggle (BunkCard
 /// hidden until revealed) -> ViewModeToggle ->
 /// CourseList | Hour-wise EmptyState.
@@ -63,6 +90,8 @@ pub fn AttendanceScreen() -> Element {
     let mut syncing = use_signal(|| true);
     let mut error = use_signal(|| None::<AttendanceError>);
     let mut stale_since = use_signal(|| None::<String>);
+    // "Semester N is over" notice while the rows are from a finished semester.
+    let mut semester_note = use_signal(|| None::<String>);
     let mut mode = use_signal(service::load_view_mode);
     let mut semester = use_signal(|| None::<SemesterProgress>);
     // Bunk planner: calendar + timetable inputs, user hours and corrections.
@@ -153,6 +182,7 @@ pub fn AttendanceScreen() -> Element {
         if let Ok(d) = service::read_days(&kit) {
             days.set(d);
         }
+        semester_note.set(finished_note(&kit, &courses.peek()));
         syncing.set(true);
         spawn(async move {
             let result = service::sync(&kit, force).await;
@@ -177,6 +207,7 @@ pub fn AttendanceScreen() -> Element {
                     .last_success_at
                     .map_or_else(|| "an earlier sync".to_string(), when)
             }));
+            semester_note.set(finished_note(&kit, &courses.peek()));
             syncing.set(false);
         });
     };
@@ -351,6 +382,7 @@ pub fn AttendanceScreen() -> Element {
                     on_retry: move |()| load(true),
                     od_marks,
                     absent_marks,
+                    semester_note: semester_note(),
                 }
                 SummaryCard {
                     summary,

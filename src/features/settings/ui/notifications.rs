@@ -2,6 +2,7 @@ use dioxus::prelude::*;
 
 use super::super::model::SectionSpec;
 use super::super::state::SettingsState;
+use super::campus_check::CampusCheck;
 use crate::background::prefs::{self, BackgroundPrefs, RollCall};
 use crate::features::account::use_account;
 use crate::features::student_details::use_details;
@@ -21,6 +22,7 @@ pub fn NotificationsSection(spec: SectionSpec, state: SettingsState) -> Element 
         .get()
         .and_then(|d| RollCall::for_student(d.residence, d.gender));
     let mut bg = use_signal(prefs::load);
+    let mut checking = use_signal(|| false);
     let toast = state.toast;
     let mut update = move |change: &dyn Fn(&mut BackgroundPrefs)| {
         let mut next = *bg.peek();
@@ -108,6 +110,19 @@ pub fn NotificationsSection(spec: SectionSpec, state: SettingsState) -> Element 
                             onchange: move |v: bool| update(&|p| p.campus_presence = v),
                         }
                     },
+                }
+                if current.campus_presence && account.signed_in() {
+                    ListRow {
+                        title: "Check campus sharing",
+                        subtitle: "Permissions, phone location, geofence and the last share",
+                        leading: IconName::Check,
+                        value: if checking() { "Hide" } else { "Check" },
+                        chevron: false,
+                        onclick: move |_| checking.toggle(),
+                    }
+                    if checking() {
+                        CampusCheck {}
+                    }
                 }
             }
         }
