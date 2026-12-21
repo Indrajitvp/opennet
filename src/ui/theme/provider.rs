@@ -61,6 +61,7 @@ impl ThemeHandle {
         if *self.mode.peek() != mode {
             self.mode.set(mode);
             prefs::save_mode(mode);
+            crate::background::refresh_widgets(false);
         }
     }
     /// Sets the colour family and persists it.
@@ -68,6 +69,7 @@ impl ThemeHandle {
         if *self.family.peek() != family {
             self.family.set(family);
             prefs::save_family(family);
+            crate::background::refresh_widgets(false);
         }
     }
     /// Cycles to `ThemeMode::next` and persists.

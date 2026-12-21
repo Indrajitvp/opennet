@@ -46,6 +46,22 @@ pub extern "system" fn Java_dev_dioxus_main_NativeBg_run<'l>(
         .unwrap_or(std::ptr::null_mut())
 }
 
+/// Local display values only. Like jobs, this runs on a worker in :bg.
+#[cfg(not(feature = "farewell"))]
+#[no_mangle]
+pub extern "system" fn Java_dev_dioxus_main_NativeBg_widgets<'l>(
+    mut env: JNIEnv<'l>,
+    _class: JClass<'l>,
+    context: JObject<'l>,
+    dark: jni::sys::jboolean,
+) -> jstring {
+    init(&mut env, &context);
+    let json = super::widgets::snapshot(dark != 0);
+    env.new_string(json)
+        .map(JString::into_raw)
+        .unwrap_or(std::ptr::null_mut())
+}
+
 /// Logging plus `ndk-context` (the vault reaches the Android keystore
 /// through it). Once per process.
 fn init(env: &mut JNIEnv<'_>, context: &JObject<'_>) {

@@ -72,7 +72,9 @@ pub fn save(kit: &Sastrakit, store: &OverrideStore) -> Result<(), String> {
     }
     let tags = serde_json::to_string(&store.reason_tags).map_err(|e| e.to_string())?;
     db.set_setting(student, KEY_TAGS, &tags)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    crate::background::refresh_widgets(false);
+    Ok(())
 }
 
 /// Wipes everything for the signed-in account (Settings -> clear attendance overrides).
@@ -87,8 +89,9 @@ pub fn clear(kit: &Sastrakit) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
     }
     db.remove_setting(student, KEY_TAGS)
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    crate::background::refresh_widgets(false);
+    Ok(())
 }
 
 fn to_naive(d: LocalDate) -> Option<chrono::NaiveDate> {

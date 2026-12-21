@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_attendance_name">OpenNet · Attendance</string>
+    <string name="widget_attendance_description">Attendance including local edits and the last successful sync</string>
+    <string name="widget_attendance_title">ATTENDANCE</string>
+    <string name="widget_open">Open OpenNet</string>
+</resources>

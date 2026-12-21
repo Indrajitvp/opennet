@@ -25,7 +25,7 @@ Students can check attendance, the current and next class, the daily timetable a
 - Schedule, meal selection or week changes → invalidate affected rows, never pair old rows with a new heading (2–4).
 
 ## Phase 1 — Attendance and Android integration
-Status: pending
+Status: done
 Tasks: W1
 Files: android/, tools/android-release.sh, justfile, src/background/, src/features/attendance/, src/ui/layout/
 Risky: Account isolation across foreground and background refreshes.

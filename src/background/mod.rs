@@ -26,8 +26,20 @@ pub mod jobs;
 pub mod notice;
 pub mod prefs;
 pub mod rollcall;
+#[cfg(all(not(feature = "farewell"), any(target_os = "android", test)))]
+mod widgets;
 
 #[cfg(target_os = "android")]
 mod android;
 #[cfg(not(target_os = "android"))]
 pub mod preview;
+
+/// Request a fresh local read. An account change also clears all visible
+/// widget rows before any queued read can finish.
+pub fn refresh_widgets(clear: bool) {
+    if cfg!(all(target_os = "android", not(feature = "farewell"))) {
+        dioxus::prelude::document::eval(&format!(
+            "window.OpennetAndroid?.refreshWidgets?.({clear})"
+        ));
+    }
+}

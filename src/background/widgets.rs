@@ -1,0 +1,174 @@
+//! Home-screen display values computed from the same local records as the app.
+
+mod state;
+
+use crate::features::attendance::{
+    logic,
+    model::{AttendanceRecord, DayRecord},
+    overrides::{logic as marks, model::OverrideStore},
+    service::{self, PortalStatus},
+};
+
+#[derive(serde::Serialize)]
+pub struct Attendance {
+    pub percent: String,
+    pub absent: u32,
+    pub updated: String,
+}
+
+/// Use the detailed screen's adjusted courses. Reconcile a private copy of the
+/// saved marks so a widget refresh never writes to the account.
+pub fn attendance(
+    courses: &[AttendanceRecord],
+    mut days: Vec<DayRecord>,
+    mut edits: OverrideStore,
+    status: PortalStatus,
+    now: i64,
+) -> Option<Attendance> {
+    if courses.is_empty() {
+        return None;
+    }
+    marks::reconcile(&mut edits, &days);
+    marks::apply_to_grid(&edits, &mut days);
+    let summary = logic::summarize_courses(&logic::adjust_courses(courses, &days));
+    Some(Attendance {
+        percent: logic::percent_text(summary.percent),
+        absent: summary.absent,
+        updated: state::updated(status.last_success_at, now),
+    })
+}
+
+/// Use the registry only to select the local store. An unreadable registry
+/// must never fall back to a different account's cache.
+fn active_slot() -> Option<String> {
+    let registry = crate::features::auth::accounts::load();
+    registry.get(&registry.active)?;
+    Some(registry.active)
+}
+
+/// Build an ephemeral JNI payload. No account identifiers, course rows,
+/// overrides or sign-in details go to the launcher.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn snapshot(system_dark: bool) -> String {
+    use crate::features::attendance::overrides::service as edits;
+    use crate::ui::theme::{prefs, ThemeMode};
+
+    let family = prefs::load_family();
+    let dark = match prefs::load_mode() {
+        ThemeMode::Auto => system_dark,
+        ThemeMode::Dark => true,
+        ThemeMode::Light => false,
+    };
+    let colors = if dark { family.dark() } else { family.light() };
+    let cards = state::read_current(active_slot, |slot| {
+        let kit = super::jobs::kit_for_slot(slot)?;
+        let courses = service::read_courses(&kit).unwrap_or_default();
+        let attendance = attendance(
+            &courses,
+            service::read_days(&kit).unwrap_or_default(),
+            edits::load(&kit),
+            service::portal_status(&kit),
+            chrono::Utc::now().timestamp(),
+        );
+        Some(serde_json::json!({ "attendance": attendance }))
+    });
+    let signed_in = cards.is_some();
+    let mut snapshot = cards.unwrap_or_else(|| serde_json::json!({}));
+    snapshot["signed_in"] = signed_in.into();
+    snapshot["colors"] = serde_json::json!({
+        "surface": colors.surface, "primary": colors.primary, "text": colors.text,
+        "muted": colors.text_muted, "secondary": colors.text_secondary, "border": colors.border,
+    });
+    snapshot.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::features::attendance::{
+        model::{
+            AttendanceRecord, DayRecord, HourCell, HourOverride, HourStatus, LocalDate, PeriodNo,
+            PlannedSlot,
+        },
+        overrides::{
+            logic as marks,
+            model::{HourKey, OverrideStore},
+        },
+    };
+
+    fn course(present: u32, absent: u32) -> AttendanceRecord {
+        AttendanceRecord {
+            course_code: "SYN101".into(),
+            base_code: "SYN101".into(),
+            course_title: None,
+            semester_no: None,
+            total_hours: present + absent,
+            present_hours: present,
+            absent_hours: absent,
+            portal_percentage: None,
+        }
+    }
+
+    #[test]
+    fn detailed_totals_include_od_and_unposted_absence() {
+        let date = LocalDate {
+            year: 2026,
+            month: 1,
+            day: 1,
+        };
+        let cell = |period, raw| HourCell {
+            period: PeriodNo(period),
+            raw,
+            effective: raw,
+            override_kind: HourOverride::None,
+            portal_od: false,
+            course_code: Some("SYN101".into()),
+            course_name: None,
+            time_label: None,
+            planned: PlannedSlot::Unknown,
+        };
+        let days = vec![DayRecord {
+            date,
+            follows: None,
+            hours: vec![
+                cell(1, HourStatus::Absent),
+                cell(2, HourStatus::NotScheduled),
+            ],
+        }];
+        let mut edits = OverrideStore::default();
+        let key = |period| HourKey {
+            date,
+            period: PeriodNo(period),
+        };
+        marks::toggle_od(&mut edits, key(1), HourStatus::Absent, 100, date);
+        marks::toggle_manual_absent(&mut edits, key(2), HourStatus::NotScheduled, 200, date);
+
+        // 1 out of 2 becomes 2 out of 3, truncated as on Attendance.
+        let status = PortalStatus {
+            last_success_at: Some(10),
+            failed: true,
+        };
+        let card = attendance(&[course(1, 1)], days, edits, status, 310).unwrap();
+        assert_eq!(card.percent, "66.66%");
+        assert_eq!(card.absent, 1);
+        assert_eq!(card.updated, "Updated 5m ago");
+    }
+
+    #[test]
+    fn no_courses_zero_hours_and_zero_percent_are_distinct() {
+        let render = |rows: &[AttendanceRecord]| {
+            attendance(
+                rows,
+                vec![],
+                OverrideStore::default(),
+                PortalStatus::default(),
+                0,
+            )
+        };
+        assert!(render(&[]).is_none());
+        let empty = render(&[course(0, 0)]).unwrap();
+        assert_eq!(empty.percent, "-");
+        assert_eq!(empty.absent, 0);
+        assert_eq!(render(&[course(0, 1)]).unwrap().percent, "0.00%");
+    }
+}

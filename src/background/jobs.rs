@@ -142,8 +142,11 @@ pub fn class_alert_notices(
 
 /// The active account's store, if it is signed in to the portal.
 pub fn kit() -> Option<Sastrakit> {
-    let slot = accounts::load().active;
-    match open_kit(&slot) {
+    kit_for_slot(&accounts::load().active)
+}
+
+pub(super) fn kit_for_slot(slot: &str) -> Option<Sastrakit> {
+    match open_kit(slot) {
         Ok(handle) if handle.kit.is_logged_in() => Some(handle.kit),
         Ok(_) => None,
         Err(e) => {
