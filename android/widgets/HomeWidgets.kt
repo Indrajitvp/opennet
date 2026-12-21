@@ -9,10 +9,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
+import android.widget.RemoteViewsService
 import io.github.opennet_sastra.opennet.R
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
@@ -27,6 +30,12 @@ abstract class HomeWidget : AppWidgetProvider() {
         /** One shared wake-up for every card that changes with the clock. It
          * is inexact on purpose: no permission, and a late delivery just
          * recomputes from the real time before arming the next one. */
+        private fun usesClock(context: Context): Boolean {
+            val manager = AppWidgetManager.getInstance(context)
+            return listOf(ClassWidget::class.java, ListWidget::class.java)
+                .any { manager.getAppWidgetIds(ComponentName(context, it)).isNotEmpty() }
+        }
+
         fun arm(context: Context, atMs: Long?) {
             val alarms = context.getSystemService(AlarmManager::class.java) ?: return
             val wake = PendingIntent.getBroadcast(
@@ -34,8 +43,7 @@ abstract class HomeWidget : AppWidgetProvider() {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             val manager = AppWidgetManager.getInstance(context)
-            val used = manager.getAppWidgetIds(ComponentName(context, ClassWidget::class.java)).isNotEmpty()
-            if (atMs == null || !used) {
+            if (atMs == null || !usesClock(context)) {
                 alarms.cancel(wake)
             } else {
                 alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, maxOf(atMs, System.currentTimeMillis() + 1_000), wake)
@@ -43,11 +51,10 @@ abstract class HomeWidget : AppWidgetProvider() {
         }
     }
 
-    // Stop the shared wake-up once no class card is left on any home screen.
+    // Stop the shared wake-up once no clock card is left on any home screen.
     override fun onDisabled(context: Context) {
         val app = context.applicationContext
-        val classes = AppWidgetManager.getInstance(app).getAppWidgetIds(ComponentName(app, ClassWidget::class.java))
-        if (classes.isEmpty()) arm(app, null)
+        if (!usesClock(app)) arm(app, null)
     }
 
     final override fun onReceive(context: Context, intent: Intent) {
@@ -68,10 +75,14 @@ abstract class HomeWidget : AppWidgetProvider() {
         val ids = manager.getAppWidgetIds(provider)
         if (ids.isEmpty()) return
         fun publish(data: JSONObject?) {
+            // Collection rows read this same object, so a header and its rows
+            // always describe one snapshot.
+            HomeSnapshot.current = data
             for (id in ids) {
                 val options = manager.getAppWidgetOptions(id)
-                manager.updateAppWidget(id, render(context, options, data))
+                manager.updateAppWidget(id, render(context, id, options, data))
             }
+            afterPublish(manager, ids)
         }
 
         val ticket = Any()
@@ -104,7 +115,10 @@ abstract class HomeWidget : AppWidgetProvider() {
         }
     }
 
-    protected abstract fun render(context: Context, options: Bundle, data: JSONObject?): RemoteViews
+    protected abstract fun render(context: Context, id: Int, options: Bundle, data: JSONObject?): RemoteViews
+
+    /** Collection cards reload their rows here. */
+    protected open fun afterPublish(manager: AppWidgetManager, ids: IntArray) {}
 
     protected fun open(context: Context, destination: String): PendingIntent {
         val intent = Intent(context, MainActivity::class.java)
@@ -129,7 +143,7 @@ class WidgetColors(private val context: Context, private val colors: JSONObject?
 }
 
 class AttendanceWidget : HomeWidget() {
-    override fun render(context: Context, options: Bundle, data: JSONObject?): RemoteViews {
+    override fun render(context: Context, id: Int, options: Bundle, data: JSONObject?): RemoteViews {
         val small = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 180) < 180
         val layout = if (small) R.layout.widget_attendance_small else R.layout.widget_attendance
         val colors = WidgetColors(context, data?.optJSONObject("colors"))
@@ -169,7 +183,7 @@ class AttendanceWidget : HomeWidget() {
 }
 
 class ClassWidget : HomeWidget() {
-    override fun render(context: Context, options: Bundle, data: JSONObject?): RemoteViews {
+    override fun render(context: Context, id: Int, options: Bundle, data: JSONObject?): RemoteViews {
         val colors = WidgetColors(context, data?.optJSONObject("colors"))
         val card = data?.optJSONObject("timetable")
         val signedIn = data?.optBoolean("signed_in") == true
@@ -198,4 +212,100 @@ class ClassWidget : HomeWidget() {
             setViewVisibility(R.id.widget_next, if (next.isEmpty()) View.GONE else View.VISIBLE)
         }
     }
+}
+
+/** The last display-only snapshot, shared by providers and list services. Both
+ * run in :bg. It is replaced, or cleared on an account change, with every
+ * publish; a service that finds it empty reads a fresh one itself. */
+object HomeSnapshot {
+    @Volatile var current: JSONObject? = null
+
+    fun load(context: Context): JSONObject? = current ?: try {
+        val night = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        JSONObject(NativeBg.widgets(context, night == Configuration.UI_MODE_NIGHT_YES))
+    } catch (_: Exception) {
+        null
+    }
+}
+
+class ListWidget : HomeWidget() {
+    override fun render(context: Context, id: Int, options: Bundle, data: JSONObject?): RemoteViews {
+        val colors = WidgetColors(context, data?.optJSONObject("colors"))
+        val card = data?.optJSONObject("list")
+        val signedIn = data?.optBoolean("signed_in") == true
+        val rows = Intent(context, ListService::class.java)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+        rows.data = Uri.parse(rows.toUri(Intent.URI_INTENT_SCHEME))
+        return RemoteViews(context.packageName, R.layout.widget_list).apply {
+            setOnClickPendingIntent(R.id.widget_header, open(context, "timetable"))
+            setPendingIntentTemplate(R.id.widget_list, open(context, "timetable"))
+            setRemoteAdapter(R.id.widget_list, rows)
+            setEmptyView(R.id.widget_list, R.id.widget_empty)
+            setInt(R.id.widget_bg, "setColorFilter", colors.surface)
+            setInt(R.id.widget_icon, "setColorFilter", colors.primary)
+            setInt(R.id.widget_logo, "setColorFilter", colors.primary)
+            setInt(R.id.widget_divider, "setBackgroundColor", colors.border)
+            setTextColor(R.id.widget_title, colors.primary)
+            setTextColor(R.id.widget_empty, colors.muted)
+            setTextViewText(R.id.widget_title, card?.getString("header") ?: "TIMETABLE")
+            setTextViewText(R.id.widget_empty, when {
+                card != null -> card.getString("empty")
+                !signedIn -> "Sign in to OpenNet"
+                else -> "No timetable yet"
+            })
+        }
+    }
+
+    override fun afterPublish(manager: AppWidgetManager, ids: IntArray) {
+        manager.notifyAppWidgetViewDataChanged(ids, R.id.widget_list)
+    }
+}
+
+class ListService : RemoteViewsService() {
+    override fun onGetViewFactory(intent: Intent): RemoteViewsFactory = ListRows(applicationContext)
+}
+
+private class ListRows(private val context: Context) : RemoteViewsService.RemoteViewsFactory {
+    private var rows = JSONArray()
+    private var colors = WidgetColors(context, null)
+
+    override fun onCreate() {}
+
+    // Runs off the main thread. Rows and colors come from one snapshot.
+    override fun onDataSetChanged() {
+        val data = HomeSnapshot.load(context)
+        rows = data?.optJSONObject("list")?.optJSONArray("rows") ?: JSONArray()
+        colors = WidgetColors(context, data?.optJSONObject("colors"))
+    }
+
+    override fun getCount() = rows.length()
+
+    override fun getViewAt(position: Int): RemoteViews {
+        val row = rows.getJSONObject(position)
+        val accent = when (row.getString("kind")) {
+            "class" -> colors.primary
+            "lunch" -> colors.secondary
+            else -> colors.border
+        }
+        val detail = row.getString("detail")
+        return RemoteViews(context.packageName, R.layout.widget_list_row).apply {
+            setInt(R.id.row_accent, "setBackgroundColor", accent)
+            setTextViewText(R.id.row_start, row.getString("start"))
+            setTextViewText(R.id.row_end, row.getString("end"))
+            setTextViewText(R.id.row_title, row.getString("title"))
+            setTextViewText(R.id.row_detail, detail)
+            setViewVisibility(R.id.row_detail, if (detail.isEmpty()) View.GONE else View.VISIBLE)
+            setTextColor(R.id.row_start, colors.text)
+            setTextColor(R.id.row_end, colors.muted)
+            setTextColor(R.id.row_title, colors.text)
+            setTextColor(R.id.row_detail, colors.muted)
+            setOnClickFillInIntent(R.id.row_root, Intent())
+        }
+    }
+
+    override fun getLoadingView(): RemoteViews? = null
+    override fun getViewTypeCount() = 1
+    override fun getItemId(position: Int) = position.toLong()
+    override fun hasStableIds() = false
+    override fun onDestroy() {}
 }

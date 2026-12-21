@@ -41,7 +41,7 @@ Scope: Show a 3×2 card with subject, time, venue and next class. Use resolved p
 Done when: Before the first bell show the first and second period with classes. Keep consecutive lab periods distinct. Check lunch, breaks, 15:15 and 16:15 classes, end of day, holidays and swapped days. Tap opens Timetable.
 
 ## Phase 3 — Timetable list
-Status: pending
+Status: done
 Tasks: W3
 Files: android/, src/background/, src/features/timetable/
 Risky: No.

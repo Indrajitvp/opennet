@@ -1,6 +1,7 @@
 //! Home-screen display values computed from the same local records as the app.
 
 mod class;
+mod list;
 mod state;
 
 use crate::features::attendance::{
@@ -40,12 +41,16 @@ pub fn attendance(
     })
 }
 
-/// Today's class card and when it next changes, from the same saved timetable,
-/// edits and academic calendar as the Timetable screen. Local store only.
-fn timetable(
-    kit: &sastrakit::Sastrakit,
-    now: LocalDateTime,
-) -> Option<(class::ClassCard, LocalDateTime)> {
+/// The timetable-driven cards and when any of them next changes, from the same
+/// saved timetable, edits and academic calendar as the Timetable screen.
+/// Local store only.
+struct Timetable {
+    class: class::ClassCard,
+    list: list::ListCard,
+    change: LocalDateTime,
+}
+
+fn timetable(kit: &sastrakit::Sastrakit, now: LocalDateTime) -> Option<Timetable> {
     use crate::features::timetable::{
         logic::{build_week, next_class, today_schedule},
         service::TimetableService,
@@ -61,10 +66,18 @@ fn timetable(
     let upcoming = next_class(now, 14, &|start| {
         build_week(&bell, &data, &edits, &calendar, start)
     });
-    Some((
-        class::class_card(&today, now, upcoming.as_ref()),
-        class::next_change(&today, now),
-    ))
+    // The list's header and rows both come from this one date.
+    let shown = list::target_date(now);
+    let listed = if shown == now.date {
+        today.clone()
+    } else {
+        today_schedule(&bell, &data, &edits, &calendar, shown)
+    };
+    Some(Timetable {
+        class: class::class_card(&today, now, upcoming.as_ref()),
+        list: list::list_card(&listed, &bell, now.date),
+        change: class::next_change(&today, now).min(list::next_change(now)),
+    })
 }
 
 /// Epoch milliseconds of a campus-clock moment. A skipped local time falls
@@ -120,11 +133,12 @@ pub fn snapshot(system_dark: bool) -> String {
             service::portal_status(&kit),
             chrono::Utc::now().timestamp(),
         );
-        let (class, change) = timetable(&kit, now).unzip();
+        let cards = timetable(&kit, now);
         Some(serde_json::json!({
             "attendance": attendance,
-            "timetable": class,
-            "next_at_ms": change.map(at_ms),
+            "timetable": cards.as_ref().map(|c| &c.class),
+            "list": cards.as_ref().map(|c| &c.list),
+            "next_at_ms": cards.as_ref().map(|c| at_ms(c.change)),
         }))
     });
     let signed_in = cards.is_some();

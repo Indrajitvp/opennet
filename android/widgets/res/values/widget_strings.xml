@@ -7,4 +7,6 @@
     <string name="widget_class_name">OpenNet · Current class</string>
     <string name="widget_class_description">The class you are in now and the one after it</string>
     <string name="widget_class_title">CLASS</string>
+    <string name="widget_list_name">OpenNet · Timetable</string>
+    <string name="widget_list_description">Your classes for today, or tomorrow from 6 PM</string>
 </resources>
