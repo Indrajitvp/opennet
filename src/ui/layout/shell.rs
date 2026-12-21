@@ -105,8 +105,14 @@ fn WidgetLanding() -> Element {
         while taps.recv::<bool>().await.is_ok() {
             let mut tap =
                 document::eval("dioxus.send(window.OpennetAndroid?.takeWidgetTap?.() || '');");
-            if matches!(tap.recv::<String>().await.as_deref(), Ok("attendance")) {
-                nav.replace(Route::Attendance {});
+            match tap.recv::<String>().await.as_deref() {
+                Ok("attendance") => {
+                    nav.replace(Route::Attendance {});
+                }
+                Ok("timetable") => {
+                    nav.replace(Route::Timetable {});
+                }
+                _ => {}
             }
         }
     });

@@ -1,5 +1,6 @@
 //! Home-screen display values computed from the same local records as the app.
 
+mod class;
 mod state;
 
 use crate::features::attendance::{
@@ -8,6 +9,7 @@ use crate::features::attendance::{
     overrides::{logic as marks, model::OverrideStore},
     service::{self, PortalStatus},
 };
+use crate::features::timetable::model::LocalDateTime;
 
 #[derive(serde::Serialize)]
 pub struct Attendance {
@@ -38,6 +40,53 @@ pub fn attendance(
     })
 }
 
+/// Today's class card and when it next changes, from the same saved timetable,
+/// edits and academic calendar as the Timetable screen. Local store only.
+fn timetable(
+    kit: &sastrakit::Sastrakit,
+    now: LocalDateTime,
+) -> Option<(class::ClassCard, LocalDateTime)> {
+    use crate::features::timetable::{
+        logic::{build_week, next_class, today_schedule},
+        service::TimetableService,
+    };
+    let service = TimetableService::new(kit.clone());
+    let data = service.cached()?;
+    let (bell, edits, calendar) = (
+        service.bell(),
+        service.load_edits(),
+        service.calendar_days(),
+    );
+    let today = today_schedule(&bell, &data, &edits, &calendar, now.date);
+    let upcoming = next_class(now, 14, &|start| {
+        build_week(&bell, &data, &edits, &calendar, start)
+    });
+    Some((
+        class::class_card(&today, now, upcoming.as_ref()),
+        class::next_change(&today, now),
+    ))
+}
+
+/// Epoch milliseconds of a campus-clock moment. A skipped local time falls
+/// back to a short retry, since delivery is approximate anyway.
+fn at_ms(t: LocalDateTime) -> i64 {
+    use chrono::TimeZone;
+    chrono::Local
+        .with_ymd_and_hms(
+            t.date.year,
+            t.date.month.into(),
+            t.date.day.into(),
+            (t.time.0 / 60).into(),
+            (t.time.0 % 60).into(),
+            0,
+        )
+        .earliest()
+        .map_or_else(
+            || chrono::Utc::now().timestamp_millis() + 15 * 60_000,
+            |d| d.timestamp_millis(),
+        )
+}
+
 /// Use the registry only to select the local store. An unreadable registry
 /// must never fall back to a different account's cache.
 fn active_slot() -> Option<String> {
@@ -60,6 +109,7 @@ pub fn snapshot(system_dark: bool) -> String {
         ThemeMode::Light => false,
     };
     let colors = if dark { family.dark() } else { family.light() };
+    let now = crate::features::timetable::service::local_now();
     let cards = state::read_current(active_slot, |slot| {
         let kit = super::jobs::kit_for_slot(slot)?;
         let courses = service::read_courses(&kit).unwrap_or_default();
@@ -70,7 +120,12 @@ pub fn snapshot(system_dark: bool) -> String {
             service::portal_status(&kit),
             chrono::Utc::now().timestamp(),
         );
-        Some(serde_json::json!({ "attendance": attendance }))
+        let (class, change) = timetable(&kit, now).unzip();
+        Some(serde_json::json!({
+            "attendance": attendance,
+            "timetable": class,
+            "next_at_ms": change.map(at_ms),
+        }))
     });
     let signed_in = cards.is_some();
     let mut snapshot = cards.unwrap_or_else(|| serde_json::json!({}));
@@ -170,5 +225,21 @@ mod tests {
         assert_eq!(empty.percent, "-");
         assert_eq!(empty.absent, 0);
         assert_eq!(render(&[course(0, 1)]).unwrap().percent, "0.00%");
+    }
+
+    #[test]
+    fn campus_moments_convert_to_ordered_epoch_times() {
+        use crate::features::timetable::model::{ClockTime, LocalDate};
+        let at = |h: u16| {
+            at_ms(LocalDateTime {
+                date: LocalDate {
+                    year: 2026,
+                    month: 12,
+                    day: 3,
+                },
+                time: ClockTime(h * 60),
+            })
+        };
+        assert_eq!(at(10) - at(9), 3_600_000);
     }
 }

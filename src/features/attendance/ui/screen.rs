@@ -135,7 +135,10 @@ pub fn AttendanceScreen() -> Element {
         }
         spawn(async move {
             let latest = match semester_service::refresh(&kit, saved.as_ref()).await {
-                Ok(Some(cal)) => Some(cal),
+                Ok(Some(cal)) => {
+                    crate::background::refresh_widgets(false);
+                    Some(cal)
+                }
                 Ok(None) => saved,
                 Err(e) => {
                     log::warn!("semester progress: calendar refresh failed: {e:?}");

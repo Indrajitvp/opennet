@@ -152,6 +152,8 @@ impl TimetableService {
                 .set_setting(student, key, &value)
                 .map_err(|e| TimetableError::Storage(e.to_string()))?;
         }
+        // Home-screen class widgets read the same edits.
+        crate::background::refresh_widgets(false);
         Ok(())
     }
 

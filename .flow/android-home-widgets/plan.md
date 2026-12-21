@@ -33,7 +33,7 @@ Scope: Show percentage, absent hours and last sync in an adaptive 2×2 card. Bin
 Done when: Adjusted totals agree with the detailed screen. Failed syncs and manual edits preserve the last successful sync time. Zero hours and signed-out data are distinct. At 179 dp hide absent hours and at 180 dp show them. A tap targets Attendance and stale work cannot republish a previous account. Check normal and farewell staging consecutively.
 
 ## Phase 2 — Current and next class
-Status: pending
+Status: done
 Tasks: W2
 Files: android/, src/background/, src/features/timetable/
 Risky: No new permission. Android may defer alarm delivery.

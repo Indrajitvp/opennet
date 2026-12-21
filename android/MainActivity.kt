@@ -218,7 +218,7 @@ class MainActivity : WryActivity() {
         if (source.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         val target = source.getStringExtra("opennet_widget") ?: return
         source.removeExtra("opennet_widget")
-        if (target == "attendance") widgetTap.set(target)
+        if (target == "attendance" || target == "timetable") widgetTap.set(target)
     }
 
     override fun onNewIntent(intent: Intent) {
