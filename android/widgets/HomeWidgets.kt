@@ -32,7 +32,7 @@ abstract class HomeWidget : AppWidgetProvider() {
          * recomputes from the real time before arming the next one. */
         private fun usesClock(context: Context): Boolean {
             val manager = AppWidgetManager.getInstance(context)
-            return listOf(ClassWidget::class.java, ListWidget::class.java)
+            return listOf(ClassWidget::class.java, ListWidget::class.java, MessWidget::class.java)
                 .any { manager.getAppWidgetIds(ComponentName(context, it)).isNotEmpty() }
         }
 
@@ -308,4 +308,61 @@ private class ListRows(private val context: Context) : RemoteViewsService.Remote
     override fun getItemId(position: Int) = position.toLong()
     override fun hasStableIds() = false
     override fun onDestroy() {}
+}
+
+/** The meal being served, from the campus clock. A narrow card lists the
+ * dishes in one column; from 280 dp wide it uses two, and the last visible
+ * line says how many more there are. */
+class MessWidget : HomeWidget() {
+    override fun render(context: Context, id: Int, options: Bundle, data: JSONObject?): RemoteViews {
+        val colors = WidgetColors(context, data?.optJSONObject("colors"))
+        val card = data?.optJSONObject("mess")
+        val signedIn = data?.optBoolean("signed_in") == true
+        val wide = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250) >= 280
+        val short = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 110) < 100
+        val special = card?.optString("special").orEmpty()
+        val lines = (if (short) 2 else 3) - (if (special.isEmpty()) 0 else 1)
+        val items = card?.optJSONArray("items")?.let { list -> List(list.length()) { list.getString(it) } }.orEmpty()
+        val message = when {
+            card == null && !signedIn -> "Sign in to OpenNet"
+            card == null -> "Open OpenNet to load the menu"
+            else -> card.getString("message")
+        }
+        val (first, second) = columns(items, lines, if (wide) 2 else 1)
+        val tap = card?.getString("tap") ?: "home"
+        return RemoteViews(context.packageName, R.layout.widget_mess).apply {
+            setOnClickPendingIntent(R.id.widget_root, open(context, tap))
+            setInt(R.id.widget_bg, "setColorFilter", colors.surface)
+            setInt(R.id.widget_icon, "setColorFilter", colors.primary)
+            setInt(R.id.widget_logo, "setColorFilter", colors.primary)
+            setInt(R.id.widget_divider, "setBackgroundColor", colors.border)
+            setTextColor(R.id.widget_title, colors.primary)
+            setTextColor(R.id.widget_subtitle, colors.muted)
+            setTextColor(R.id.widget_special, colors.secondary)
+            setTextColor(R.id.widget_items, colors.text)
+            setTextColor(R.id.widget_items_more, colors.text)
+            setTextViewText(R.id.widget_title, card?.getString("title")?.uppercase() ?: "MESS MENU")
+            setTextViewText(R.id.widget_subtitle, card?.getString("subtitle").orEmpty())
+            setViewVisibility(R.id.widget_subtitle, if (card?.getString("subtitle").isNullOrEmpty()) View.GONE else View.VISIBLE)
+            setTextViewText(R.id.widget_special, special)
+            setViewVisibility(R.id.widget_special, if (special.isEmpty()) View.GONE else View.VISIBLE)
+            setTextViewText(R.id.widget_items, if (items.isEmpty()) message else first)
+            setInt(R.id.widget_items, "setMaxLines", if (items.isEmpty()) 3 else lines)
+            setTextViewText(R.id.widget_items_more, second)
+            setInt(R.id.widget_items_more, "setMaxLines", lines)
+            setViewVisibility(R.id.widget_items_more, if (second.isEmpty()) View.GONE else View.VISIBLE)
+        }
+    }
+
+    /** Fills [count] columns of [lines] dishes each. When dishes are left over,
+     * the final visible line becomes "+N more". */
+    private fun columns(items: List<String>, lines: Int, count: Int): Pair<String, String> {
+        val room = lines * count
+        val rows = if (items.size <= room) {
+            items.map { "\u2022 $it" }
+        } else {
+            items.take(room - 1).map { "\u2022 $it" } + "+${items.size - room + 1} more"
+        }
+        return rows.take(lines).joinToString("\n") to rows.drop(lines).joinToString("\n")
+    }
 }

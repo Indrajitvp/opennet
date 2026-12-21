@@ -213,12 +213,13 @@ class MainActivity : WryActivity() {
     // Cold starts can arrive well before the signed-in router exists. Store
     // only the destination, and consume it exactly once on the bridge thread.
     private val widgetTap = java.util.concurrent.atomic.AtomicReference<String?>()
+    private val WIDGET_TAPS = Regex("attendance|timetable|home|mess:picker|mess:\\d{4}-\\d{2}-\\d{2}")
 
     private fun acceptWidgetTap(source: Intent) {
         if (source.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         val target = source.getStringExtra("opennet_widget") ?: return
         source.removeExtra("opennet_widget")
-        if (target == "attendance" || target == "timetable") widgetTap.set(target)
+        if (WIDGET_TAPS.matches(target)) widgetTap.set(target)
     }
 
     override fun onNewIntent(intent: Intent) {

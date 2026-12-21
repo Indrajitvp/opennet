@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+
+    <ImageView
+        android:id="@+id/widget_bg"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:src="@drawable/widget_surface" android:scaleType="fitXY"
+        android:importantForAccessibility="no" />
+
+    <LinearLayout
+        android:id="@+id/widget_content"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="vertical" android:padding="12dp">
+
+        <LinearLayout
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center_vertical">
+
+            <ImageView
+                android:id="@+id/widget_icon"
+                android:layout_width="18dp" android:layout_height="18dp"
+                android:src="@drawable/widget_mess" android:layout_marginEnd="8dp"
+                android:importantForAccessibility="no" />
+
+            <TextView
+                android:id="@+id/widget_title"
+                android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                android:text="@string/widget_mess_title"
+                android:textColor="@color/widget_primary" android:textSize="12sp" android:textStyle="bold"
+                android:fontFamily="sans-serif-medium" android:letterSpacing="0.08"
+                android:maxLines="1" android:ellipsize="end" />
+
+            <ImageView
+                android:id="@+id/widget_logo"
+                android:layout_width="18dp" android:layout_height="18dp"
+                android:src="@drawable/ic_launcher_foreground" android:tint="@color/widget_primary"
+                android:scaleType="centerCrop" android:importantForAccessibility="no" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/widget_subtitle"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:textColor="@color/widget_text_muted" android:textSize="11sp"
+            android:includeFontPadding="false" android:maxLines="1" android:ellipsize="end" />
+
+        <ImageView
+            android:id="@+id/widget_divider"
+            android:layout_width="match_parent" android:layout_height="1dp"
+            android:background="@color/widget_border"
+            android:layout_marginTop="4dp" android:layout_marginBottom="4dp"
+            android:importantForAccessibility="no" />
+
+        <TextView
+            android:id="@+id/widget_special"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textColor="@color/widget_primary" android:textSize="12sp" android:textStyle="bold"
+            android:includeFontPadding="false" android:maxLines="1" android:ellipsize="end"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/widget_items"
+                android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+                android:textColor="@color/widget_text" android:textSize="13sp"
+                android:includeFontPadding="false" android:ellipsize="end" />
+
+            <TextView
+                android:id="@+id/widget_items_more"
+                android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+                android:layout_marginStart="10dp"
+                android:textColor="@color/widget_text" android:textSize="13sp"
+                android:includeFontPadding="false" android:ellipsize="end"
+                android:visibility="gone" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

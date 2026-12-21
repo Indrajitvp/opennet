@@ -225,6 +225,8 @@ impl MessState {
                 Ok(Some(fresh)) => {
                     menu.set(Some(fresh));
                     load.set(LoadState::Idle);
+                    // The new menu is already cached; show it on the widget.
+                    crate::background::refresh_widgets(false);
                 }
                 Ok(None) => load.set(LoadState::Idle),
                 Err(e) => {
@@ -239,6 +241,8 @@ impl MessState {
         if let Err(e) = service::save_prefs(&self.prefs.peek()) {
             log::warn!("mess: could not save prefs: {e:?}");
         }
+        // The home-screen mess widget reads the same pin.
+        crate::background::refresh_widgets(false);
     }
 
     /// The hand-picked mess, if it still applies (picked under the current
@@ -259,6 +263,7 @@ impl MessState {
         if let Err(e) = service::save_override(&self.kit.peek(), mess.as_ref(), gender) {
             log::warn!("mess: could not save the chosen mess: {e:?}");
         }
+        crate::background::refresh_widgets(false);
         let mut prefs = self.prefs;
         let mut p = prefs.write();
         p.override_gender = mess.as_ref().and(gender);

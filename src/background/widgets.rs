@@ -2,6 +2,7 @@
 
 mod class;
 mod list;
+mod mess;
 mod state;
 
 use crate::features::attendance::{
@@ -100,6 +101,76 @@ fn at_ms(t: LocalDateTime) -> i64 {
         )
 }
 
+/// Epoch milliseconds of a campus (IST) moment, independent of the device
+/// timezone.
+fn ist_ms(t: LocalDateTime) -> i64 {
+    use chrono::TimeZone;
+    chrono::FixedOffset::east_opt(330 * 60)
+        .and_then(|ist| {
+            ist.with_ymd_and_hms(
+                t.date.year,
+                t.date.month.into(),
+                t.date.day.into(),
+                (t.time.0 / 60).into(),
+                (t.time.0 % 60).into(),
+                0,
+            )
+            .single()
+        })
+        .map_or_else(
+            || chrono::Utc::now().timestamp_millis() + 15 * 60_000,
+            |d| d.timestamp_millis(),
+        )
+}
+
+/// The mess card from the same local records the Home card reads: the
+/// student's details, the hand-picked mess, the week pin and the cached menu.
+/// Local store only.
+fn mess_card(kit: &sastrakit::Sastrakit, now: LocalDateTime) -> mess::MessCard {
+    use crate::features::mess::{
+        logic::{chosen_mess, default_directory},
+        service::{self as menus, MessService},
+    };
+    let details = crate::features::student_details::service::load(kit).ok();
+    let day_scholar = details
+        .as_ref()
+        .is_some_and(|d| d.residence == Some(sastrakit::Residence::DayScholar));
+    let service = MessService::new().ok();
+    let directory = service
+        .as_ref()
+        .map_or_else(default_directory, MessService::cached_directory);
+    let mut prefs = menus::load_prefs();
+    (prefs.mess_override, prefs.override_gender) = menus::load_override(kit);
+    let portal = kit.hostel().ok().flatten().map(|h| {
+        (
+            h.mess_name.unwrap_or_default(),
+            h.hostel_name.unwrap_or_default(),
+        )
+    });
+    let chosen = chosen_mess(
+        &prefs,
+        details.and_then(|d| d.gender),
+        portal.as_ref().map(|(m, h)| (m.as_str(), h.as_str())),
+        &directory,
+    );
+    let name = chosen.as_ref().map(|id| {
+        directory
+            .iter()
+            .find(|m| &m.id == id)
+            .map_or_else(|| id.0.clone(), |m| m.name.clone())
+    });
+    let menu = chosen.as_ref().and_then(|id| service.as_ref()?.cached(id));
+    mess::mess_card(
+        now,
+        &mess::Source {
+            day_scholar,
+            mess: name.as_deref(),
+            menu: menu.as_ref(),
+            pin: prefs.pin.as_ref(),
+        },
+    )
+}
+
 /// Use the registry only to select the local store. An unreadable registry
 /// must never fall back to a different account's cache.
 fn active_slot() -> Option<String> {
@@ -123,6 +194,7 @@ pub fn snapshot(system_dark: bool) -> String {
     };
     let colors = if dark { family.dark() } else { family.light() };
     let now = crate::features::timetable::service::local_now();
+    let campus = crate::features::mess::service::now_ist();
     let cards = state::read_current(active_slot, |slot| {
         let kit = super::jobs::kit_for_slot(slot)?;
         let courses = service::read_courses(&kit).unwrap_or_default();
@@ -134,11 +206,19 @@ pub fn snapshot(system_dark: bool) -> String {
             chrono::Utc::now().timestamp(),
         );
         let cards = timetable(&kit, now);
+        // The earliest moment any card changes, whichever clock it follows.
+        let next = cards
+            .as_ref()
+            .map(|c| at_ms(c.change))
+            .into_iter()
+            .chain([ist_ms(mess::next_change(campus))])
+            .min();
         Some(serde_json::json!({
             "attendance": attendance,
             "timetable": cards.as_ref().map(|c| &c.class),
             "list": cards.as_ref().map(|c| &c.list),
-            "next_at_ms": cards.as_ref().map(|c| at_ms(c.change)),
+            "mess": mess_card(&kit, campus),
+            "next_at_ms": next,
         }))
     });
     let signed_in = cards.is_some();
@@ -239,6 +319,21 @@ mod tests {
         assert_eq!(empty.percent, "-");
         assert_eq!(empty.absent, 0);
         assert_eq!(render(&[course(0, 1)]).unwrap().percent, "0.00%");
+    }
+
+    #[test]
+    fn campus_moments_are_read_on_the_ist_clock() {
+        use crate::features::timetable::model::{ClockTime, LocalDate};
+        // 11:00 IST is 05:30 UTC whatever the device timezone is.
+        let lunch = LocalDateTime {
+            date: LocalDate {
+                year: 2026,
+                month: 12,
+                day: 3,
+            },
+            time: ClockTime(11 * 60),
+        };
+        assert_eq!(ist_ms(lunch), 1_796_275_800_000);
     }
 
     #[test]

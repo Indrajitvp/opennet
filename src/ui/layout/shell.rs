@@ -112,6 +112,14 @@ fn WidgetLanding() -> Element {
                 Ok("timetable") => {
                     nav.replace(Route::Timetable {});
                 }
+                Ok(other) => {
+                    if let Some(landing) = crate::features::mess::widget::parse(other) {
+                        if let Some(request) = landing.request {
+                            crate::features::mess::widget::submit(request);
+                        }
+                        nav.replace(Route::Home {});
+                    }
+                }
                 _ => {}
             }
         }

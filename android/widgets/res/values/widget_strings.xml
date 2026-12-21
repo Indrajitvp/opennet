@@ -4,9 +4,12 @@
     <string name="widget_attendance_description">Attendance including local edits and the last successful sync</string>
     <string name="widget_attendance_title">ATTENDANCE</string>
     <string name="widget_open">Open OpenNet</string>
-    <string name="widget_class_name">OpenNet · Current class</string>
+    <string name="widget_class_name">OpenNet Â· Current class</string>
     <string name="widget_class_description">The class you are in now and the one after it</string>
     <string name="widget_class_title">CLASS</string>
-    <string name="widget_list_name">OpenNet · Timetable</string>
+    <string name="widget_list_name">OpenNet Â· Timetable</string>
     <string name="widget_list_description">Your classes for today, or tomorrow from 6 PM</string>
+    <string name="widget_mess_name">OpenNet Â· Mess menu</string>
+    <string name="widget_mess_description">The meal being served now and what is on the menu</string>
+    <string name="widget_mess_title">MESS</string>
 </resources>

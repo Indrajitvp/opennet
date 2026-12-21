@@ -55,7 +55,10 @@ pub fn save(kit: &Sastrakit, input: &DetailsInput) -> Result<(), String> {
     }
     set(KEY_RESIDENCE, input.residence.as_str())?;
     set(KEY_GENDER, input.gender.key())?;
-    set(KEY_PROMPTED, TRUE)
+    set(KEY_PROMPTED, TRUE)?;
+    // Residence and gender decide which mess the home-screen widget shows.
+    crate::background::refresh_widgets(false);
+    Ok(())
 }
 
 /// Today's date on this device (for DOB validation).

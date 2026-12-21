@@ -49,7 +49,7 @@ Scope: Add the 4×2 scrollable daily list, date header and empty states using th
 Done when: Periods stay separate. On class days use the full bell schedule for the first unoccupied lunch candidate and the immediately following free hour, including after a morning-only schedule. Omit lunch if both candidates are occupied. No friends are read. Header and rows change together at 18:00 even across month and year boundaries. Tap opens Timetable.
 
 ## Phase 4 — Mess menu
-Status: pending
+Status: done
 Tasks: W4
 Files: android/, src/background/, src/features/mess/, src/features/home/
 Risky: No.

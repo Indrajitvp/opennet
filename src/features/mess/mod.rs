@@ -12,6 +12,7 @@ pub mod model;
 pub mod service;
 pub mod state;
 pub mod ui;
+pub mod widget;
 
 pub use state::{use_mess, use_mess_provider, MessState};
 pub use ui::{MessCard, MessWeekSheet};
