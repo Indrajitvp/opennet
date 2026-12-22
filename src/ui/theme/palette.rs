@@ -171,15 +171,6 @@ impl ThemeEntry {
     pub const fn palette(&self) -> Palette {
         self.palette
     }
-
-    /// The id without its `-light` / `-dark` suffix: the two schemes of one
-    /// named theme (Carbon Coral) share it.
-    pub fn base_id(&self) -> &'static str {
-        self.id
-            .strip_suffix("-light")
-            .or_else(|| self.id.strip_suffix("-dark"))
-            .unwrap_or(self.id)
-    }
 }
 
 /// Fresh installs: Carbon Coral in both modes.

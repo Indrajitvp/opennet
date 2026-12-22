@@ -7,7 +7,7 @@ use crate::ui::primitives::{
     Align, Axis, Badge, Banner, Button, Card, CardVariant, Chip, Icon, IconName, ListRow,
     ProgressRing, Sheet, Stack, TabItem, Tabs, TabsVariant, Text, TextVariant,
 };
-use crate::ui::theme::{use_theme, Appearance, Font, Scheme, Space, ThemeEntry, Tone};
+use crate::ui::theme::{use_theme, Appearance, Font, Scheme, Space, ThemeEntry, ThemeMode, Tone};
 
 /// Whether the OS is in dark mode, asked of the webview; dark when it cannot
 /// answer (the app's own default look).
@@ -185,14 +185,19 @@ pub fn ThemeGallery(
                 }
             },
             div { class: "ui-tgal",
-                Tabs {
-                    items: tab_items,
-                    selected: if scheme == Scheme::Light { "light" } else { "dark" },
-                    variant: TabsVariant::Pill,
-                    equal_width: true,
-                    onchange: move |key: String| {
-                        draft.write().browse(if key == "light" { Scheme::Light } else { Scheme::Dark });
-                    },
+                // A fixed mode only ever shows one scheme, so offering the other
+                // would save a choice with no visible effect until the mode changes.
+                if saved.mode == ThemeMode::Auto {
+                    Tabs {
+                        items: tab_items,
+                        selected: if scheme == Scheme::Light { "light" } else { "dark" },
+                        variant: TabsVariant::Pill,
+                        equal_width: true,
+                        onchange: move |key: String| {
+                            error.set(None);
+                            draft.write().browse(if key == "light" { Scheme::Light } else { Scheme::Dark });
+                        },
+                    }
                 }
                 ThemePreview { id: current.browsed_id(), font: current.font() }
                 for (category , entries) in groups(scheme) {
@@ -205,6 +210,7 @@ pub fn ThemeGallery(
                                     entry,
                                     on: current.browsed_id() == entry.id,
                                     onpick: move |id: &'static str| {
+                                        error.set(None);
                                         draft.write().pick(id);
                                     },
                                 }
@@ -220,7 +226,10 @@ pub fn ThemeGallery(
                                 key: "{font.attr()}",
                                 label: font.label().to_owned(),
                                 selected: current.font() == font,
-                                onclick: move |_| draft.write().set_font(font),
+                                onclick: move |_| {
+                                    error.set(None);
+                                    draft.write().set_font(font);
+                                },
                             }
                         }
                     }
