@@ -26,6 +26,11 @@ use crate::ui::theme::{Space, Tone};
 
 const MAPLIBRE_JS: &str = include_str!("../../../../assets/map/vendor/maplibre-gl.js");
 const MAPLIBRE_CSS: &str = include_str!("../../../../assets/map/vendor/maplibre-gl.css");
+const THREE_JS: &str = concat!(
+    include_str!("../../../../assets/map/vendor/three.iife.js"),
+    "\nwindow.THREE = THREE;"
+);
+const BUILDINGS_JS: &str = include_str!("../../../../assets/map/buildings3d.js");
 const MAP_JS: &str = include_str!("../../../../assets/map/map.js");
 pub(super) const CAMPUS_GEOJSON: &str = include_str!(concat!(env!("OUT_DIR"), "/campus.geojson"));
 /// Latin glyphs for map labels (`MapLibre` needs SDF glyph PBFs; there is no font server offline).
@@ -176,10 +181,13 @@ pub fn CampusMap() -> Element {
             // (awaiting it is racy: a fast script reports `EvalError::Finished`).
             if !MAPLIBRE_LOADED.swap(true, Ordering::SeqCst) {
                 document::eval(MAPLIBRE_JS);
+                document::eval(THREE_JS);
+                document::eval(BUILDINGS_JS);
             }
             let opts = serde_json::json!({
                 "glyphs": base64::engine::general_purpose::STANDARD.encode(LABEL_GLYPHS),
                 "simulateTaps": SIMULATE_TAPS,
+                "buildings3d": true,
             });
             // Dev builds may draw a live map from a URL (Developer tools).
             let live = crate::features::campus_map::live::url();

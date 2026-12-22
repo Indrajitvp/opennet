@@ -12,6 +12,7 @@ window.opennetMap = (() => {
   const EMPTY = { type: "FeatureCollection", features: [] };
   const FONT = "Noto Sans Medium";
   let map = null;
+  let buildings3d = null;
   let watchId = null;
   let send = () => {};
   let friendMarkers = [];
@@ -833,6 +834,48 @@ window.opennetMap = (() => {
     };
   }
 
+  const buildingLayers = ["buildings", "buildings-long", "building-roofs", "buildings-plain"];
+  // Keep MapLibre footprints queryable even at zooms where three.js draws them.
+  function buildingOpacity(id, opacity) {
+    return buildings3d && buildingLayers.includes(id) ? ["step", ["zoom"], opacity, 16, 0] : opacity;
+  }
+
+  async function installBuildings(owner, geo) {
+    if (!geo.features.some(f => f.properties.kind === "building")) return;
+    const deadline = Date.now() + 1000;
+    while (!window.THREE || !window.opennetBuildings3d) {
+      if (map !== owner || Date.now() > deadline) return;
+      await new Promise(resolve => setTimeout(resolve, 30));
+    }
+    const updateOpacity = () => {
+      const styles = paints(theme);
+      for (const id of buildingLayers) {
+        if (owner.getLayer(id)) owner.setPaintProperty(id, "fill-extrusion-opacity",
+          buildingOpacity(id, styles[id]["fill-extrusion-opacity"]));
+      }
+    };
+    const fallback = () => {
+      if (map !== owner || !buildings3d) return;
+      const { id } = buildings3d;
+      buildings3d = null;
+      if (owner.getLayer(id)) owner.removeLayer(id);
+      updateOpacity();
+    };
+    try {
+      buildings3d = window.opennetBuildings3d(geo, owner.getCenter(), theme, fallback);
+      if (!buildings3d) return;
+      owner.addLayer(buildings3d, "roof-extras");
+      // MapLibre snapshots its style in its canvas loss handler. Restore the
+      // extrusion paints before that snapshot so they survive context recovery.
+      const canvas = owner.getCanvas();
+      canvas.addEventListener("webglcontextlost", fallback, { capture: true, once: true });
+      cleanup.push(() => canvas.removeEventListener("webglcontextlost", fallback, true));
+      updateOpacity();
+    } catch {
+      fallback();
+    }
+  }
+
   // Re-read the --c-* vars and repaint in place (no data reload).
   function setTheme() {
     if (!map || !map.isStyleLoaded()) { if (map) map.once("idle", setTheme); return; }
@@ -840,10 +883,13 @@ window.opennetMap = (() => {
     const sameAsBefore = theme && JSON.stringify({ ...theme, a: 0 }) === JSON.stringify({ ...t, a: 0 });
     theme = t;
     if (sameAsBefore) return;
+    buildings3d?.setTheme(t);
     map.setLight(sun(t));
     for (const [id, props] of Object.entries(paints(t))) {
       if (!map.getLayer(id)) continue;
-      for (const [k, v] of Object.entries(props)) map.setPaintProperty(id, k, v);
+      for (const [k, v] of Object.entries(props)) {
+        map.setPaintProperty(id, k, k === "fill-extrusion-opacity" ? buildingOpacity(id, v) : v);
+      }
     }
     for (const [id, p] of Object.entries(patterns(t))) {
       if (map.hasImage(id)) map.updateImage(id, drawPattern(p));
@@ -950,6 +996,7 @@ window.opennetMap = (() => {
     };
     map.on("load", () => {
       map.jumpTo(homeCamera());
+      if (opts.buildings3d !== false) void installBuildings(map, geo);
       collapseAttrib();
       map.once("idle", collapseAttrib);
       send({ kind: "ready" });
@@ -1195,6 +1242,8 @@ window.opennetMap = (() => {
     watchId = null;
     for (const c of cleanup) c();
     cleanup = [];
+    if (buildings3d && map?.getLayer(buildings3d.id)) map.removeLayer(buildings3d.id);
+    buildings3d = null;
     if (map) map.remove();
     map = null;
     friendMarkers = [];

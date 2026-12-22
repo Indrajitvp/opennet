@@ -79,6 +79,8 @@ All assets are compiled into the binary with `include_str!` /
 | `src/features/campus_map/sim.rs` | Location simulator, pure Rust: teleport points, built-in routes, replay, seeded GPS noise, distance to campus. Has tests, including route replays through the real tracker. |
 | `assets/map/map.js` | WebView side: map style, GPS, highlight, friends, glyph protocol. |
 | `assets/map/campus.geojson` | The map the app embeds. Private data, not in git: `tools/fetch-map.sh` fetches it. Without it `build.rs` embeds `campus.sample.geojson` (campus outline only). |
+| `assets/map/buildings3d.js` | From zoom 16, a three.js custom layer draws building footprints in campus-local metres. MapLibre keeps labels, GPS, hit testing and the fallback extrusions. |
+| `assets/map/vendor/three.iife.js` | three.js **0.188.0**, bundled offline. In a scratch directory with a copy of `three-entry.js`, run `npm install three@0.188.0 esbuild && npx esbuild three-entry.js --bundle --minify --format=iife --global-name=THREE --target=es2019 --outfile=three.iife.js`, then copy the output into the vendor directory. |
 | `assets/map/vendor/maplibre-gl.{js,css}` | MapLibre GL JS **5.24.1** (UMD build, ~1 MB). Version in `vendor/VERSION`. |
 | `assets/map/vendor/fonts/Noto-Sans-Medium-0-255.pbf` | SDF glyphs for labels (Latin range only). |
 | `Dioxus.toml` → `[permissions] location` | Android fine-location permission for the WebView. |
