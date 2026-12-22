@@ -260,6 +260,13 @@ pub fn TargetPlanner(state: CgpaState) -> Element {
 #[component]
 fn PlanResult(figure: PlanFigure, tone: Tone, text: String) -> Element {
     let accent = tone.var();
+    let accent_text = tone.text_var();
+    // Label colour on the filled pill: the primary fill has its own `on` role.
+    let on_accent = if tone == Tone::Primary {
+        "var(--c-on-primary)"
+    } else {
+        "var(--c-bg)"
+    };
     let tint = format!("var(--c-{}-tint)", tone.class());
     // The sentence repeats the figure in Project mode; elsewhere it adds the "why".
     let note = (figure.from.is_none()).then_some(text);
@@ -274,7 +281,7 @@ fn PlanResult(figure: PlanFigure, tone: Tone, text: String) -> Element {
                         span { style: "font-size:var(--fs-lg);color:var(--c-text-muted)", "\u{2192}" }
                     }
                     span {
-                        style: "font-size:28px;font-weight:700;line-height:1.1;color:{accent};font-variant-numeric:tabular-nums",
+                        style: "font-size:28px;font-weight:700;line-height:1.1;color:{accent_text};font-variant-numeric:tabular-nums",
                         "{figure.value}"
                     }
                 }
@@ -284,7 +291,7 @@ fn PlanResult(figure: PlanFigure, tone: Tone, text: String) -> Element {
             }
             if let Some(delta) = figure.delta.clone() {
                 span {
-                    style: "flex:none;padding:{Space::Xs.var()} {Space::Md.var()};border-radius:var(--radius-full);background:{accent};color:var(--c-bg);font-size:var(--fs-md);font-weight:700;font-variant-numeric:tabular-nums",
+                    style: "flex:none;padding:{Space::Xs.var()} {Space::Md.var()};border-radius:var(--radius-full);background:{accent};color:{on_accent};font-size:var(--fs-md);font-weight:700;font-variant-numeric:tabular-nums",
                     "{delta}"
                 }
             }

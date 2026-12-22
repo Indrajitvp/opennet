@@ -42,7 +42,7 @@ pub fn Badge(
         }
     }
     rsx! {
-        span { class, style: "--t:{tone.var()}",
+        span { class, style: "--t:{tone.var()};--tx:{tone.text_var()}",
             if let Some(name) = icon {
                 super::icon::Icon { name, size: 14 }
             }
@@ -51,4 +51,4 @@ pub fn Badge(
     }
 }
 
-pub(crate) const CSS: &str = ".ui-badge{display:inline-flex;align-items:center;gap:var(--space-xs);height:28px;padding:0 var(--space-md);border-radius:var(--radius-full);border:1px solid var(--t);color:var(--t);font-size:var(--fs-sm);font-weight:600;line-height:1;white-space:nowrap}.ui-badge--neutral{--t:var(--c-text-secondary)}.ui-badge--solid{background:var(--t);color:var(--c-bg)}.ui-badge--soft{background:var(--c-surface-alt);border-color:transparent}.ui-badge--struck{text-decoration:line-through;text-decoration-thickness:2px;opacity:.6}";
+pub(crate) const CSS: &str = ".ui-badge{display:inline-flex;align-items:center;gap:var(--space-xs);height:28px;padding:0 var(--space-md);border-radius:var(--radius-full);border:1px solid var(--t);color:var(--tx,var(--t));font-size:var(--fs-sm);font-weight:600;line-height:1;white-space:nowrap}.ui-badge--neutral{--t:var(--c-text-secondary)}.ui-badge--solid{background:var(--t);color:var(--c-bg)}.ui-badge--solid.ui-badge--primary{color:var(--c-on-primary)}.ui-badge--soft{background:var(--c-surface-alt);border-color:transparent}.ui-badge--struck{text-decoration:line-through;text-decoration-thickness:2px;opacity:.6}";

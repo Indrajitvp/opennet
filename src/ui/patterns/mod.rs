@@ -12,7 +12,7 @@
 //! - `ActionMenu`      overflow menu as a bottom sheet of ListRows
 //! - `LinkGrid`        grid of icon + label navigation tiles
 //! - `ThemeModePicker` Light / Dark / Auto segmented control
-//! - `ThemeFamilyPicker` Sage / Blue colour family tiles
+//! - `ThemeFamilyPicker` colour theme tiles (interim, until the gallery)
 
 pub mod action_menu;
 pub mod async_view;

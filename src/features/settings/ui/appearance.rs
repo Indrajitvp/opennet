@@ -7,7 +7,7 @@ use crate::ui::primitives::{Card, Section};
 use crate::ui::{ThemeFamilyPicker, ThemeModePicker};
 
 /// Appearance: `ThemeModePicker` (Auto · Light · Dark), `ThemeFamilyPicker`
-/// (Sage · Blue), then generic rows.
+/// (the theme catalogue, until the gallery), then generic rows.
 #[component]
 pub fn AppearanceSection(spec: SectionSpec, state: SettingsState) -> Element {
     let generic: Vec<_> = spec

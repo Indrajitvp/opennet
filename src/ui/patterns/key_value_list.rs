@@ -33,7 +33,7 @@ pub fn KeyValueList(
             Card { padded: false,
                 for (i , item) in items.iter().enumerate() {
                     {
-                        let colour = if item.tone == Tone::Neutral { "var(--c-text)" } else { item.tone.var() };
+                        let colour = if item.tone == Tone::Neutral { "var(--c-text)" } else { item.tone.text_var() };
                         let copy = item.copyable.then(|| item.value.clone());
                         rsx! {
                             div {
