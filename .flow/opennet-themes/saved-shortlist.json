@@ -1,0 +1,82 @@
+{
+  "source": "Saved tab in the user’s OpenNet colour library screenshot",
+  "catalog": "colour-library.json",
+  "scheme": "Dark",
+  "shortlist": [
+    {
+      "theme": "Hyrup Dark",
+      "typeface": "Inter + Plex",
+      "style": "Subtle"
+    },
+    {
+      "theme": "Black Gold",
+      "typeface": "Barlow + DM",
+      "style": "Subtle"
+    },
+    {
+      "theme": "Snapchat",
+      "typeface": "DM Sans",
+      "style": "Subtle"
+    },
+    {
+      "theme": "SoundCloud",
+      "typeface": "Urbanist",
+      "style": "Subtle"
+    },
+    {
+      "theme": "Spotify",
+      "typeface": "DM Sans",
+      "style": "Subtle"
+    },
+    {
+      "theme": "Prime Video",
+      "typeface": "Manrope",
+      "style": "Subtle"
+    },
+    {
+      "theme": "Twitch",
+      "typeface": "Geist",
+      "style": "Subtle"
+    },
+    {
+      "theme": "TikTok",
+      "typeface": "Space Grotesk",
+      "style": "Subtle"
+    },
+    {
+      "theme": "Vercel",
+      "typeface": "Geist",
+      "style": "Subtle"
+    },
+    {
+      "theme": "Rosé Pine",
+      "typeface": "Instrument Serif",
+      "style": "Subtle"
+    },
+    {
+      "theme": "Graphite",
+      "typeface": "Inter",
+      "style": "Subtle"
+    },
+    {
+      "theme": "Neon Kyoto",
+      "typeface": "Space Grotesk",
+      "style": "Subtle"
+    },
+    {
+      "theme": "Malachite",
+      "typeface": "Urbanist",
+      "style": "Subtle"
+    },
+    {
+      "theme": "Midnight Club",
+      "typeface": "Geist",
+      "style": "Subtle"
+    },
+    {
+      "theme": "Black Tie",
+      "typeface": "Instrument Serif",
+      "style": "Subtle"
+    }
+  ]
+}
