@@ -90,17 +90,6 @@ impl ThemeHandle {
         self.apply_logged(next);
     }
 
-    /// Sets the theme used in the light slot and/or the dark slot, in one write.
-    pub fn set_themes(&mut self, light: Option<&'static str>, dark: Option<&'static str>) {
-        let current = *self.appearance.peek();
-        let next = Appearance {
-            light: light.unwrap_or(current.light),
-            dark: dark.unwrap_or(current.dark),
-            ..current
-        };
-        self.apply_logged(next);
-    }
-
     /// Cycles to `ThemeMode::next` and persists.
     pub fn toggle(&mut self) {
         let next = self.mode().next();

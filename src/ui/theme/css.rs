@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use super::metrics::metric_vars;
-use super::palette::{self, Palette, Scheme, ThemeEntry, CATALOG, DEFAULT_DARK};
+use super::palette::{self, Palette, Scheme, ThemeEntry, DEFAULT_DARK};
 use super::tokens::{Elevation, FontSize, Radius, Space};
 
 /// Tint alpha for tinted backgrounds (Badge, Banner, active tab pill).
@@ -116,8 +116,10 @@ fn carbon_coral_dark() -> &'static ThemeEntry {
 ///   same palette on `[data-dark=id][data-theme=auto]` as the base.
 /// - Every light theme, after all dark rules: `[data-light=id][data-theme=light]`
 ///   and, under `prefers-color-scheme: light`, `[data-light=id][data-theme=auto]`.
-/// - `.ui-theme-preview[data-pv=id]` for each gallery theme: explicit
-///   variables and typeface, independent of the app's own theme.
+/// - `.ui-theme-preview[data-pv=id]` for every theme (legacy included, so a
+///   preview of a saved Sage or Blue never inherits the app's colours):
+///   explicit variables and typeface, independent of the app's own theme. The
+///   scope is a plain block, never `.ui-theme` (position:fixed) and never Auto.
 pub fn theme_css() -> String {
     let mut css = format!(
         ":root{{{}{}}}",
@@ -139,7 +141,7 @@ pub fn theme_css() -> String {
              @media (prefers-color-scheme: light){{[data-light=\"{id}\"][data-theme=\"auto\"]{{{block}}}}}"
         );
     }
-    for entry in CATALOG {
+    for entry in palette::all() {
         let _ = write!(
             css,
             ".ui-theme-preview[data-pv=\"{}\"]{{{}}}",
@@ -154,7 +156,7 @@ pub fn theme_css() -> String {
 #[cfg(test)]
 mod tests {
     use super::super::fonts::{self, Font};
-    use super::super::palette::LEGACY;
+    use super::super::palette::{CATALOG, LEGACY};
     use super::super::selection_tests::contrast;
     use super::*;
 
@@ -215,13 +217,74 @@ mod tests {
                 }
             )));
         }
-        for entry in CATALOG {
+        for entry in CATALOG.iter().chain(LEGACY) {
             let body = rule(
                 &css,
                 &format!(".ui-theme-preview[data-pv=\"{}\"]", entry.id),
             );
             assert_eq!(var(body, "primary"), entry.palette().primary);
             assert!(body.contains(entry.font.vars()));
+        }
+    }
+
+    #[test]
+    fn preview_scope_is_self_contained_for_every_theme() {
+        let css = theme_css();
+        for entry in CATALOG.iter().chain(LEGACY) {
+            let (id, p) = (entry.id, entry.palette());
+            let body = rule(&css, &format!(".ui-theme-preview[data-pv=\"{id}\"]"));
+            // Every colour role, the tints and the scheme come from the scope
+            // itself, so nothing is inherited from the app's theme.
+            for (role, value) in [
+                ("bg", p.bg),
+                ("surface", p.surface),
+                ("surface-alt", p.surface_alt),
+                ("primary", p.primary),
+                ("on-primary", p.on_primary),
+                ("emphasis", p.emphasis),
+                ("text", p.text),
+                ("text-secondary", p.text_secondary),
+                ("text-muted", p.text_muted),
+                ("border", p.border),
+                ("success", p.success),
+                ("warning", p.warning),
+                ("danger", p.danger),
+                ("info", p.info),
+                ("scrim", p.scrim),
+            ] {
+                assert_eq!(var(body, role), value, "{id} --c-{role}");
+            }
+            for tint in ["primary", "success", "warning", "danger", "info", "text"] {
+                assert!(body.contains(&format!("--c-{tint}-tint:")), "{id} {tint}");
+            }
+            assert!(body.contains("--shadow-low:") && body.contains("--shadow-high:"));
+            assert!(body.contains("color-scheme:"), "{id}");
+            assert!(!body.contains("position"), "{id}");
+        }
+        // Never the fixed app root, never Auto (which depends on the OS).
+        assert!(!css.contains("ui-theme-preview[data-theme"));
+        assert!(!css.contains(".ui-theme.ui-theme-preview"));
+        assert!(!css.contains("ui-theme-preview.ui-theme"));
+        let base = rule(&css, ".ui-theme-preview{");
+        assert!(!base.contains("position"));
+        assert!(base.contains("background:var(--c-bg)") && base.contains("color:var(--c-text)"));
+    }
+
+    #[test]
+    fn preview_typeface_override_wins_over_the_theme_font() {
+        let mut css = theme_css();
+        fonts::append_css(&mut css);
+        let last_theme_rule = css.rfind("[data-pv=").unwrap();
+        for font in Font::ALL.into_iter().filter(|f| *f != Font::Auto) {
+            let selector = format!(".ui-theme-preview[data-font='{}']", font.attr());
+            let at = css
+                .find(&selector)
+                .unwrap_or_else(|| panic!("no preview override for {}", font.attr()));
+            assert!(
+                at > last_theme_rule,
+                "{} override precedes the preview theme rules",
+                font.attr()
+            );
         }
     }
 

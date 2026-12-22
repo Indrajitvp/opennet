@@ -12,7 +12,6 @@
 //! - `ActionMenu`      overflow menu as a bottom sheet of ListRows
 //! - `LinkGrid`        grid of icon + label navigation tiles
 //! - `ThemeModePicker` Light / Dark / Auto segmented control
-//! - `ThemeFamilyPicker` colour theme tiles (interim, until the gallery)
 
 pub mod action_menu;
 pub mod async_view;
@@ -39,4 +38,4 @@ pub use grouped_list::GroupedList;
 pub use key_value_list::{KeyValue, KeyValueList};
 pub use link_grid::{LinkGrid, LinkTile};
 pub use stat_grid::{StatGrid, StatItem};
-pub use theme_mode_picker::{ThemeFamilyPicker, ThemeModePicker};
+pub use theme_mode_picker::ThemeModePicker;
