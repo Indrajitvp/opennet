@@ -49,4 +49,4 @@ pub fn Stepper(
     }
 }
 
-pub(crate) const CSS: &str = ".ui-stepper{display:inline-flex;align-items:center;gap:var(--space-xs)}.ui-stepper__btn{width:var(--m-touch-min);height:var(--m-touch-min);display:inline-flex;align-items:center;justify-content:center;border-radius:var(--radius-full);background:var(--c-surface-alt);color:var(--c-primary);font-size:var(--fs-lg);font-weight:600}.ui-stepper__btn:disabled{opacity:.4;cursor:default}.ui-stepper__value{min-width:32px;text-align:center;font-size:var(--fs-md);font-weight:600}.ui-stepper--vertical{flex-direction:column-reverse}";
+pub(crate) const CSS: &str = ".ui-stepper{display:inline-flex;align-items:center;gap:var(--space-xs)}.ui-stepper__btn{width:var(--m-touch-min);height:var(--m-touch-min);display:inline-flex;align-items:center;justify-content:center;border-radius:var(--radius-full);background:var(--c-surface-alt);color:var(--c-emphasis);font-size:var(--fs-lg);font-weight:600}.ui-stepper__btn:disabled{opacity:.4;cursor:default}.ui-stepper__value{min-width:32px;text-align:center;font-size:var(--fs-md);font-weight:600}.ui-stepper--vertical{flex-direction:column-reverse}";

@@ -9,5 +9,6 @@ mod notifications;
 mod row;
 mod screen;
 mod sign_out;
+mod theme_gallery;
 
 pub use screen::SettingsScreen;

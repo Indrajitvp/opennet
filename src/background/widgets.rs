@@ -184,15 +184,9 @@ fn active_slot() -> Option<String> {
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub fn snapshot(system_dark: bool) -> String {
     use crate::features::attendance::overrides::service as edits;
-    use crate::ui::theme::{prefs, ThemeMode};
+    use crate::ui::theme::prefs;
 
-    let family = prefs::load_family();
-    let dark = match prefs::load_mode() {
-        ThemeMode::Auto => system_dark,
-        ThemeMode::Dark => true,
-        ThemeMode::Light => false,
-    };
-    let colors = if dark { family.dark() } else { family.light() };
+    let colors = prefs::load().resolved(system_dark).palette();
     let now = crate::features::timetable::service::local_now();
     let campus = crate::features::mess::service::now_ist();
     let cards = state::read_current(active_slot, |slot| {
@@ -225,7 +219,8 @@ pub fn snapshot(system_dark: bool) -> String {
     let mut snapshot = cards.unwrap_or_else(|| serde_json::json!({}));
     snapshot["signed_in"] = signed_in.into();
     snapshot["colors"] = serde_json::json!({
-        "surface": colors.surface, "primary": colors.primary, "text": colors.text,
+        "surface": colors.surface, "primary": colors.primary, "emphasis": colors.emphasis,
+        "text": colors.text,
         "muted": colors.text_muted, "secondary": colors.text_secondary, "border": colors.border,
     });
     snapshot.to_string()

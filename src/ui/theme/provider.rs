@@ -1,10 +1,10 @@
-//! Theme context: holds the user's chosen mode and exposes a toggle.
+//! Theme context: holds the user's chosen appearance and exposes setters.
 //! There is exactly ONE theme context in the app.
 
 use dioxus::prelude::*;
 
-use super::palette::ThemeFamily;
-use super::prefs;
+use super::fonts::Font;
+use super::prefs::{self, Appearance};
 
 /// User-selectable appearance. Exactly three modes; no other variants,
 /// accent presets or special editions.
@@ -49,49 +49,71 @@ impl ThemeMode {
 /// Copyable handle returned by `use_theme`.
 #[derive(Clone, Copy, PartialEq)]
 pub struct ThemeHandle {
-    /// Active mode; read it to render a settings selector.
-    pub mode: Signal<ThemeMode>,
-    /// Active colour family (Sage / Blue).
-    pub family: Signal<ThemeFamily>,
+    /// The active choice; read it to render a settings selector.
+    pub appearance: Signal<Appearance>,
 }
 
 impl ThemeHandle {
-    /// Sets the mode and persists it (see `prefs`).
+    /// Active mode.
+    pub fn mode(&self) -> ThemeMode {
+        self.appearance.read().mode
+    }
+
+    /// Saves `next` once and, only if that worked, applies it and refreshes
+    /// the widgets. On failure the previous choice stays in force and the
+    /// error is returned for the caller to show.
+    pub fn apply(&mut self, next: Appearance) -> std::io::Result<()> {
+        let next = next.normalized();
+        if *self.appearance.peek() == next {
+            return Ok(());
+        }
+        prefs::save(&next)?;
+        self.appearance.set(next);
+        crate::background::refresh_widgets(false);
+        Ok(())
+    }
+
+    /// Like [`ThemeHandle::apply`] for a control that has no place to show an
+    /// error yet: a failed save is logged and nothing changes.
+    fn apply_logged(&mut self, next: Appearance) {
+        if let Err(e) = self.apply(next) {
+            log::warn!("theme: could not save appearance: {e}");
+        }
+    }
+
+    /// Sets the mode and persists it.
     pub fn set(&mut self, mode: ThemeMode) {
-        if *self.mode.peek() != mode {
-            self.mode.set(mode);
-            prefs::save_mode(mode);
-            crate::background::refresh_widgets(false);
-        }
+        let next = Appearance {
+            mode,
+            ..*self.appearance.peek()
+        };
+        self.apply_logged(next);
     }
-    /// Sets the colour family and persists it.
-    pub fn set_family(&mut self, family: ThemeFamily) {
-        if *self.family.peek() != family {
-            self.family.set(family);
-            prefs::save_family(family);
-            crate::background::refresh_widgets(false);
-        }
-    }
+
     /// Cycles to `ThemeMode::next` and persists.
     pub fn toggle(&mut self) {
-        let next = self.mode.peek().next();
+        let next = self.mode().next();
         self.set(next);
     }
 }
 
-/// Loads the saved mode synchronously before first paint (no flash of the
-/// wrong theme), provides `ThemeHandle` via context, and renders a root `div`
-/// with `data-theme` set from the mode around `children`.
+/// Loads the saved appearance synchronously before first paint (no flash of
+/// the wrong theme), provides `ThemeHandle` via context, and renders a root
+/// `div` carrying `data-theme` (mode), `data-light` and `data-dark` (the chosen
+/// themes) and, only when the person overrides the typeface, `data-font`.
+/// The app root and the farewell build both use this one provider.
 #[component]
 pub fn ThemeProvider(children: Element) -> Element {
-    let mode = use_signal(prefs::load_mode);
-    let family = use_signal(prefs::load_family);
-    use_context_provider(|| ThemeHandle { mode, family });
+    let appearance = use_signal(prefs::load);
+    use_context_provider(|| ThemeHandle { appearance });
+    let choice = appearance();
     rsx! {
         div {
             class: "ui-theme",
-            "data-theme": mode().attr(),
-            "data-family": family().attr(),
+            "data-theme": choice.mode.attr(),
+            "data-light": choice.light,
+            "data-dark": choice.dark,
+            "data-font": (choice.font != Font::Auto).then(|| choice.font.attr()),
             {children}
         }
     }

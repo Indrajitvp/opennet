@@ -136,6 +136,9 @@ class WidgetColors(private val context: Context, private val colors: JSONObject?
 
     val surface = color("surface", R.color.widget_surface)
     val primary = color("primary", R.color.widget_primary)
+    // Text-safe accent for titles and figures; icons and fills keep `primary`.
+    // A snapshot without it (an older build) falls back to primary.
+    val emphasis = if (colors?.optString("emphasis").isNullOrEmpty()) primary else color("emphasis", R.color.widget_primary)
     val text = color("text", R.color.widget_text)
     val muted = color("muted", R.color.widget_text_muted)
     val secondary = color("secondary", R.color.widget_primary)
@@ -152,8 +155,8 @@ class AttendanceWidget : HomeWidget() {
         return RemoteViews(context.packageName, layout).apply {
             setOnClickPendingIntent(R.id.widget_root, open(context, "attendance"))
             setInt(R.id.widget_bg, "setColorFilter", colors.surface)
-            setTextColor(R.id.widget_title, if (small) colors.secondary else colors.primary)
-            setTextColor(R.id.widget_percent, if (small) colors.primary else colors.text)
+            setTextColor(R.id.widget_title, if (small) colors.secondary else colors.emphasis)
+            setTextColor(R.id.widget_percent, if (small) colors.emphasis else colors.text)
             setTextColor(R.id.widget_updated, colors.muted)
             setTextViewText(R.id.widget_percent, card?.getString("percent") ?: "—")
             setTextViewText(R.id.widget_updated, when {
@@ -201,7 +204,7 @@ class ClassWidget : HomeWidget() {
             setInt(R.id.widget_icon, "setColorFilter", colors.primary)
             setInt(R.id.widget_logo, "setColorFilter", colors.primary)
             setInt(R.id.widget_divider, "setBackgroundColor", colors.border)
-            setTextColor(R.id.widget_title, colors.primary)
+            setTextColor(R.id.widget_title, colors.emphasis)
             setTextColor(R.id.widget_class, colors.text)
             setTextColor(R.id.widget_detail, colors.secondary)
             setTextColor(R.id.widget_next, colors.muted)
@@ -245,7 +248,7 @@ class ListWidget : HomeWidget() {
             setInt(R.id.widget_icon, "setColorFilter", colors.primary)
             setInt(R.id.widget_logo, "setColorFilter", colors.primary)
             setInt(R.id.widget_divider, "setBackgroundColor", colors.border)
-            setTextColor(R.id.widget_title, colors.primary)
+            setTextColor(R.id.widget_title, colors.emphasis)
             setTextColor(R.id.widget_empty, colors.muted)
             setTextViewText(R.id.widget_title, card?.getString("header") ?: "TIMETABLE")
             setTextViewText(R.id.widget_empty, when {
@@ -336,7 +339,7 @@ class MessWidget : HomeWidget() {
             setInt(R.id.widget_icon, "setColorFilter", colors.primary)
             setInt(R.id.widget_logo, "setColorFilter", colors.primary)
             setInt(R.id.widget_divider, "setBackgroundColor", colors.border)
-            setTextColor(R.id.widget_title, colors.primary)
+            setTextColor(R.id.widget_title, colors.emphasis)
             setTextColor(R.id.widget_subtitle, colors.muted)
             setTextColor(R.id.widget_special, colors.secondary)
             setTextColor(R.id.widget_items, colors.text)
