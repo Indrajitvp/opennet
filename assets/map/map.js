@@ -2,9 +2,13 @@
 // eval channel. MapLibre is loaded beforehand from the bundled UMD build.
 //
 // JS -> Rust:  {kind: "ready"} | {kind: "fix", lat, lon, accuracy, simulated} | {kind: "error", message}
-//              | {kind: "select", id, name}   (tap on a zone; id/name null for empty map; not while source is "sim")
+//              | {kind: "select", id, name, class, levels, height, about}   (tap on a zone, or a tour stop; all null
+//                for empty map; class/levels/height/about from the map data or null; not while source is "sim")
+//              | {kind: "tour", state: "available", total}   (once, after "ready": the map has `total` landmark stops)
+//              | {kind: "tour", state: "step", index, total} | {kind: "tour", state: "end"}
 // Rust -> JS:  window.opennetMap.highlight(zoneId) / .flyToZone(zoneId) / .setFriends([{name, zone, ago?}])
 //               .recenter() / .resetView() / .stop() / .setTheme()
+//               .tourStops() -> [{id, name}] / .tourStart() / .tourNext() / .tourPrev() / .tourStop()
 //               .setSource("gps" | "sim") / .simFix(lat, lon, accuracy, move)
 // Colours come from the app's --c-* CSS variables (read from .ui-theme); the
 // cartographic accents (trees, water, pitches) live here in a light and a dark set.
@@ -19,6 +23,9 @@ window.opennetMap = (() => {
   let friendMarkers = [];
   let centroids = {};
   let zoneInfo = {}; // id -> {name, bbox}
+  let zoneProps = {}; // id -> {class, levels, height, about}, what the info card needs
+  let tourList = []; // landmark stops: [{id, name, at: [lon, lat]}] in walking order
+  let tour = null; // {i} while the guided tour runs
   let campusBounds = null;
   let me = null;
   let source = "gps"; // "gps": real geolocation watch; "sim": fixes come from simFix()
@@ -936,19 +943,27 @@ window.opennetMap = (() => {
     return [[x0, y0], [x1, y1]];
   }
 
+  // The select message for a zone: what the card shows (class, floors, height, about from the map data).
+  function selectMsg(id, name) {
+    const p = zoneProps[id] || {};
+    return { kind: "select", id, name: name || (zoneInfo[id] && zoneInfo[id].name) || null,
+             class: p.class ?? null, levels: p.levels ?? null, height: p.height ?? null, about: p.about ?? null };
+  }
+
   // Tapping a zone selects it; empty map clears. Placement (simulated source) owns taps.
   function selectAt(point) {
     if (source === "sim") return;
+    endTour();
     const layers = ["buildings", "buildings-long", "building-roofs", "buildings-plain", "area-laterite", "area-garden", "area-track", "area-other", "area-pitch", "area-court", "area-park", "area-farm", "area-parking",
       "area-construction", "area-bare", "area-paved"].filter((l) => map.getLayer(l));
     const hit = map.queryRenderedFeatures(point, { layers })
       .find((f) => f.properties && f.properties.id && f.properties.zone && f.properties.kind !== "campus");
     if (hit) {
       highlight(hit.properties.id);
-      send({ kind: "select", id: hit.properties.id, name: hit.properties.name || null });
+      send(selectMsg(hit.properties.id, hit.properties.name));
     } else {
       highlight(null);
-      send({ kind: "select", id: null, name: null });
+      send({ kind: "select", id: null, name: null, class: null, levels: null, height: null, about: null });
     }
   }
 
@@ -968,14 +983,19 @@ window.opennetMap = (() => {
     injectCss();
     centroids = {};
     zoneInfo = {};
+    zoneProps = {};
     const anchors = {};
     for (const f of labelPoints(geo).features) anchors[f.properties.id] = f.geometry.coordinates;
     for (const f of geo.features) {
       if (f.properties.zone && f.properties.kind !== "campus") {
         centroids[f.properties.id] = anchors[f.properties.id] || centroid(f.geometry);
         zoneInfo[f.properties.id] = { name: f.properties.name, bbox: ringBox(f.geometry) };
+        const p = f.properties;
+        zoneProps[p.id] = { class: p.class, levels: p.levels, height: p.height, about: p.about };
       }
     }
+    tour = null;
+    tourList = buildTour(geo);
     campusBounds = bounds(geo);
     const b = campusBounds;
     const container = document.getElementById("campus-map");
@@ -1012,6 +1032,7 @@ window.opennetMap = (() => {
       collapseAttrib();
       map.once("idle", collapseAttrib);
       send({ kind: "ready" });
+      if (tourList.length) send({ kind: "tour", state: "available", total: tourList.length });
       if (source === "gps") startGps();
     });
     map.on("click", (e) => selectAt(e.point));
@@ -1241,8 +1262,9 @@ window.opennetMap = (() => {
         if (source === "sim") return;
         ev.stopPropagation();
         if (zone) {
+          endTour();
           highlight(zone);
-          send({ kind: "select", id: zone, name: place || null });
+          send(selectMsg(zone, place));
         } else {
           map.easeTo({ center: at(list[0]), zoom: Math.max(map.getZoom(), 18.5), duration: dur(600) });
         }
@@ -1251,7 +1273,79 @@ window.opennetMap = (() => {
     });
   }
 
+  // ---- Guided tour -------------------------------------------------------------
+  const TOUR_MAX = 10;
+  const metresBetween = (a, b) => Math.hypot((a[0] - b[0]) * 111320 * Math.cos((a[1] * Math.PI) / 180), (a[1] - b[1]) * 110574);
+
+  // Landmarks: named zone buildings that are important, have a dome or roof detail, or are academic.
+  // At most TOUR_MAX (important first, then domes/details, then academic; one per name), walked
+  // in nearest-neighbour order starting at the main gate (or the first landmark when there is none).
+  function buildTour(geo) {
+    const rank = (p) => (p.important ? 3 : p.dome || p.roof_detail ? 2 : p.class === "academic" ? 1 : 0);
+    const seen = new Set();
+    const picks = geo.features
+      .filter((f) => { const p = f.properties; return p.kind === "building" && p.zone && p.id && p.name && centroids[p.id] && rank(p) > 0; })
+      .sort((a, b) => rank(b.properties) - rank(a.properties) || String(a.properties.name).localeCompare(String(b.properties.name)))
+      .filter((f) => { const k = String(f.properties.name).toLowerCase(); return seen.has(k) ? false : (seen.add(k), true); })
+      .slice(0, TOUR_MAX)
+      .map((f) => ({ id: f.properties.id, name: f.properties.name, at: centroids[f.properties.id] }));
+    const gate = geo.features.find((f) => f.properties.main_gate && f.geometry.type === "Point");
+    let here = gate ? gate.geometry.coordinates : null;
+    const left = picks.slice();
+    const order = [];
+    while (left.length) {
+      let best = 0;
+      if (here) for (let i = 1; i < left.length; i++) if (metresBetween(here, left[i].at) < metresBetween(here, left[best].at)) best = i;
+      const [next] = left.splice(best, 1);
+      order.push(next);
+      here = next.at;
+    }
+    return order;
+  }
+
+  function tourStops() {
+    return tourList.map(({ id, name }) => ({ id, name }));
+  }
+
+  function tourGo(i) {
+    if (!map || !tourList.length) return;
+    tour = { i: Math.max(0, Math.min(tourList.length - 1, i)) };
+    const stop = tourList[tour.i];
+    highlight(stop.id);
+    send(selectMsg(stop.id, stop.name));
+    send({ kind: "tour", state: "step", index: tour.i, total: tourList.length });
+    const z = zoneInfo[stop.id];
+    // Leave room at the top for the card.
+    const view = { pitch: 50, bearing: map.getBearing() };
+    const cam = z && map.cameraForBounds(z.bbox, { ...view, padding: { top: 150, bottom: 50, left: 40, right: 40 }, maxZoom: 19 });
+    map.flyTo({ ...view, center: cam ? cam.center : stop.at, zoom: cam ? cam.zoom : 18.5, duration: dur(2200) });
+  }
+
+  function tourStart() {
+    if (source === "sim" || !tourList.length) return;
+    tourGo(0);
+  }
+  function tourNext() { if (tour) tourGo(tour.i + 1); }
+  function tourPrev() { if (tour) tourGo(tour.i - 1); }
+
+  // The tour is over (done, stopped, or the user tapped something else): tell Rust.
+  function endTour() {
+    if (!tour) return;
+    tour = null;
+    send({ kind: "tour", state: "end" });
+  }
+
+  // Stop the tour and clear the card.
+  function tourStop() {
+    if (!tour) return;
+    endTour();
+    highlight(null);
+    send({ kind: "select", id: null, name: null, class: null, levels: null, height: null, about: null });
+  }
+
   function stop() {
+    tour = null;
+    tourList = [];
     if (watchId !== null) navigator.geolocation.clearWatch(watchId);
     watchId = null;
     for (const c of cleanup) c();
@@ -1266,5 +1360,6 @@ window.opennetMap = (() => {
     send = () => {};
   }
 
-  return { start, highlight, flyToZone, flyToPoint, setFriends, recenter, resetView, stop, setSource, simFix, setTheme };
+  return { start, highlight, flyToZone, flyToPoint, setFriends, recenter, resetView, stop, setSource, simFix, setTheme,
+           tourStops, tourStart, tourNext, tourPrev, tourStop };
 })();

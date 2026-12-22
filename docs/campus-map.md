@@ -27,6 +27,8 @@ logged in and logged out.
 | **👥** | Shows or hides demo friends (orange initials) on their zones. |
 | **🗺️** | Fits the whole campus back into view. |
 | **◎** | Centres on your last position. |
+| **Info card** | Tap a building (or a friend's bubble) and a card opens at the top: its name, what it is (academic building, hostel, canteen...), floors or height, footprint in m², and how far it is from your last fix with a walking estimate (straight line × 1.3 at 80 m/min), e.g. `120 m · 2 min walk`. With no fix yet, or a fix off campus, it says `Distance unknown`; inside the building it says `You are here`. A short `about` line shows when the map data has one. The ✕ clears the card. Not shown in simulated mode, where a tap places you. |
+| **🚩 Tour** | Only on maps that have landmarks (hidden on the sample map and in simulated mode). Flies the camera through up to 10 landmarks one by one, each with its info card plus **Previous / Next / Stop** and a "Stop 3 of 10" counter. **Finish** on the last stop ends it, and so does tapping anywhere else on the map. |
 
 The map always starts on **real GPS**. In **simulated** mode you can place
 yourself by clicking the map (desktop) or long-pressing it (phones, ~500 ms
@@ -73,7 +75,8 @@ All assets are compiled into the binary with `include_str!` /
 | Path | Purpose |
 |---|---|
 | `src/features/campus_map/mod.rs` | Module root. Exports `CampusMap`, `tracker`, `zones`. |
-| `src/features/campus_map/ui/map_view.rs` | The Dioxus component: UI, CSS, eval channel, demo friends. |
+| `src/features/campus_map/ui/map_view.rs` | The Dioxus component: UI, CSS, eval channel, demo friends, the info card and the Tour button. |
+| `src/features/campus_map/ui/building_card.rs` | The info card's wording, pure and unit-tested: kind label, floors, area, walk minutes, distance text, and the "distance unknown" rules. Distance uses `sim::haversine_m` to the zone's `sim::representative_point`. |
 | `src/features/campus_map/zones.rs` | `ZoneIndex`: parses the GeoJSON and maps a lat/lon to a zone. Has tests. |
 | `src/features/campus_map/tracker.rs` | `ZoneTracker`: turns noisy fixes into a stable current zone. Has tests. |
 | `src/features/campus_map/sim.rs` | Location simulator, pure Rust: teleport points, built-in routes, replay, seeded GPS noise, distance to campus. Has tests, including route replays through the real tracker. |
@@ -178,6 +181,10 @@ own header and tab bar. It also respects `env(safe-area-inset-*)` for notches.
 |---|---|
 | `{kind: "ready"}` | Map style loaded. GPS watch starts right after. |
 | `{kind: "fix", lat, lon, accuracy, simulated}` | Each `watchPosition` update (`simulated: false`), or a simulated fix: click/long-press placement, teleport or route replay (`simulated: true`). |
+| `{kind: "select", id, name, class, levels, height, about}` | A tap on a zone, a friend's bubble or a tour stop. `class`, `levels`, `height` and `about` come from the map data (`null` when absent); `id`/`name` are `null` for an empty tap. Rust adds the footprint (`Zone::area_m2`) and the point to measure the distance to. Not sent while the source is `sim`. |
+| `{kind: "tour", state: "available", total}` | Once after `ready`, when the map has landmark stops. No such message on the sample map, so no Tour button. |
+| `{kind: "tour", state: "step", index, total}` | The tour moved to stop `index` (0-based). A `select` for that stop is sent just before it. |
+| `{kind: "tour", state: "end"}` | The tour finished, was stopped, or a tap on the map ended it. |
 | `{kind: "error", message}` | No geolocation, GPS error (code + message), MapLibre error, or MapLibre not loaded within 15 s. |
 
 **Rust → JS** (via `document::eval`):
@@ -192,6 +199,8 @@ own header and tab bar. It also respects `env(safe-area-inset-*)` for notches.
 | `resetView()` | Fits the campus outline. |
 | `setSource("gps" \| "sim")` | `sim` clears the geolocation watch; `gps` starts it again. |
 | `simFix(lat, lon, accuracy, move)` | Draws a simulated fix, moves the camera (`"fly"`, `"follow"` keeps it in view, `"none"`) and reports it as a `fix` with `simulated: true`. |
+| `tourStops()` | The landmark stops, `[{id, name}]` in walking order. Landmarks are named zone buildings that are `important`, have a `dome` or `roof_detail`, or are `academic`; at most 10 (important first, one per name), visited nearest-neighbour from the `main_gate` point (or the first landmark if there is none). |
+| `tourStart()` / `tourNext()` / `tourPrev()` / `tourStop()` | Run the tour: `flyTo` each stop (instant with reduced motion), highlight it and send its card. `tourStop()` also clears the selection; it does nothing when no tour is running. `tourStart()` is ignored in simulated mode. |
 | `stop()` | Clears the GPS watch and removes the map. |
 
 GPS options: `enableHighAccuracy: true, maximumAge: 5000, timeout: 30000`.
