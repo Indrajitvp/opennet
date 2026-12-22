@@ -71,6 +71,16 @@ impl Default for Appearance {
 }
 
 impl Appearance {
+    /// The same choice with each slot holding a theme of its own scheme; a
+    /// misplaced or unknown id falls back to that slot's default.
+    pub fn normalized(self) -> Self {
+        Self {
+            light: slot(self.light, Scheme::Light, DEFAULT_LIGHT),
+            dark: slot(self.dark, Scheme::Dark, DEFAULT_DARK),
+            ..self
+        }
+    }
+
     const fn is_dark(&self, system_dark: bool) -> bool {
         match self.mode {
             ThemeMode::Auto => system_dark,
@@ -182,10 +192,12 @@ pub fn save(appearance: &Appearance) -> io::Result<()> {
 }
 
 fn load_from(dir: &Path) -> Appearance {
-    std::fs::read_to_string(dir.join(FILE))
-        .ok()
-        .and_then(|text| Appearance::from_text(&text))
-        .unwrap_or_else(|| migrate(dir))
+    match std::fs::read_to_string(dir.join(FILE)) {
+        Ok(text) => Appearance::from_text(&text).unwrap_or_default(),
+        // Only a person who never saved an appearance can still have old files.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => migrate(dir),
+        Err(_) => Appearance::default(),
+    }
 }
 
 /// Anyone with a saved mode or family file keeps it: the family maps to the
@@ -428,6 +440,26 @@ mod appearance_tests {
         let loaded = load_from(&dir.0);
         assert_eq!(loaded.mode, ThemeMode::Auto);
         assert_eq!((loaded.light, loaded.dark), ("sage-light", "sage-dark"));
+    }
+
+    #[test]
+    fn a_garbled_appearance_file_does_not_resurrect_the_old_files() {
+        let dir = TempDir::new();
+        std::fs::write(dir.0.join(OLD_FAMILY_FILE), "blue").unwrap();
+        std::fs::write(dir.0.join(FILE), "").unwrap();
+        assert_eq!(load_from(&dir.0), Appearance::default());
+    }
+
+    #[test]
+    fn a_theme_in_the_wrong_slot_is_normalised() {
+        let wrong = Appearance {
+            light: "midas-dark",
+            dark: "rose-dawn-light",
+            ..Appearance::default()
+        };
+        let fixed = wrong.normalized();
+        assert_eq!((fixed.light, fixed.dark), (DEFAULT_LIGHT, DEFAULT_DARK));
+        assert_eq!(chosen().normalized(), chosen());
     }
 
     #[test]

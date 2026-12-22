@@ -63,6 +63,7 @@ impl ThemeHandle {
     /// the widgets. On failure the previous choice stays in force and the
     /// error is returned for the caller to show.
     pub fn apply(&mut self, next: Appearance) -> std::io::Result<()> {
+        let next = next.normalized();
         if *self.appearance.peek() == next {
             return Ok(());
         }

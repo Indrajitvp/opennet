@@ -53,11 +53,11 @@ if [[ ${2:-} == farewell || $namespace == com.example.Opennet* ]]; then
 else
     cp -R android/widgets/res/. "$main/res/"
     # The launcher preview appears before JNI can supply the user's palette.
-    # Generate its default Sage colours from the same source as the app.
+    # Generate the default (Carbon Coral light) colours from the same source as the app.
     awk '
         BEGIN { print "<resources>" }
-        /pub const fn light\(\) -> Self/ { light = 1 }
-        light && /^        }/ { exit }
+        /id: "carbon-coral-light"/ { light = 1 }
+        light && /^        },/ { exit }
         light && $1 ~ /^(surface|primary|text|text_muted|border):$/ {
             sub(/:$/, "", $1)
             gsub(/[",]/, "", $2)
