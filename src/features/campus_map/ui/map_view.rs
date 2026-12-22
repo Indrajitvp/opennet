@@ -260,7 +260,7 @@ pub fn CampusMap() -> Element {
                         let place = id.zip(name).map(|(id, name)| {
                             let zone = idx.get(&id);
                             PlaceInfo {
-                                zone_kind: zone.map(|z| z.kind.clone()).unwrap_or_default(),
+                                zone_kind: zone.map_or_else(String::new, |z| z.kind.clone()),
                                 area_m2: zone.map(|z| z.area_m2),
                                 at: zone.map(|z| sim::representative_point(&idx, z)),
                                 name,
