@@ -38,6 +38,7 @@ pub enum IconName {
     Compass,
     Plus,
     Pencil,
+    Flag,
 }
 
 /// Full circle of radius `r` at (cx, cy) as a path fragment.
@@ -92,6 +93,7 @@ impl IconName {
             Self::Compass => concat!(circle!("12", "12", "10", "20"), "M16.24 7.76l-2.12 6.36-6.36 2.12 2.12-6.36z"),
             Self::Plus => "M12 5v14M5 12h14",
             Self::Pencil => "M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z",
+            Self::Flag => "M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7",
         }
     }
 }
