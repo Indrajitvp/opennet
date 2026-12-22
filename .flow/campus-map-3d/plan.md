@@ -35,7 +35,8 @@ OpenNet's map is already offline and GPS-true, but its buildings read as plain b
 - Dark theme → the new patterns and card follow the night palette (Phase 1, 2)
 
 ## Phase 1a — three.js engine in the map
-Status: pending
+Status: committed (23d3063, bd48ba4, 56647ff)
+Verified on InstaBox with the public sample and synthetic buildings: just check passed (717 tests, 4 ignored). Chromium verified label order, taps, sub-0.001 m fixture alignment, zoom handoff, renderer disposal on re-entry, context loss and library/shader failures. Physical phone testing is outstanding.
 Tasks: 1
 Files: assets/map/vendor/three.iife.js (+ THREE-LICENSE, VERSION note), assets/map/buildings3d.js (new), assets/map/map.js, src/features/campus_map/ui/map_view.rs, docs/campus-map.md; LICENSE in its own commit
 Risky: yes. A new rendering path in a shared WebGL context.
@@ -43,7 +44,7 @@ Scope: three.js draws the buildings inside the map. Plain walls and flat roofs a
 Done when: harness screenshots at zoom 17–18.5 show three.js buildings exactly on the MapLibre footprints (vertex check under 0.5 m) with labels on top; tapping a building still sends `select`; blocking three.js gives today's map; no console errors; `just check` is green.
 
 ## Phase 1b — Detailed buildings, theme and highlight
-Status: pending
+Status: committed (see git log). Verified: fmt, clippy -D warnings and 717 tests green on InstaBox; headless Chromium on the real private map at zoom 18-19, desktop and phone, light and dark: windows, hip roofs, parapets, solar roofs, smooth domes, lit night windows, tap selects (LTC) and tints; no console errors. Phone frame rate not measured (no GPU here).
 Tasks: 1
 Files: assets/map/buildings3d.js, assets/map/map.js
 Risky: no (builds on 1a)

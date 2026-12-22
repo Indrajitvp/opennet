@@ -13,6 +13,7 @@ window.opennetMap = (() => {
   const FONT = "Noto Sans Medium";
   let map = null;
   let buildings3d = null;
+  let selectedId = null;
   let watchId = null;
   let send = () => {};
   let friendMarkers = [];
@@ -324,7 +325,7 @@ window.opennetMap = (() => {
     return out;
   }
 
-  function drawPattern(p) {
+  function patternCanvas(p) {
     const s = p.size || 32; // css px, drawn at pixelRatio 2
     const c = document.createElement("canvas");
     c.width = c.height = s * 2;
@@ -332,7 +333,12 @@ window.opennetMap = (() => {
     g.scale(2, 2);
     g.fillStyle = p.bg; g.fillRect(0, 0, s, s);
     p.draw(g);
-    return g.getImageData(0, 0, s * 2, s * 2);
+    return c;
+  }
+
+  function drawPattern(p) {
+    const c = patternCanvas(p);
+    return c.getContext("2d").getImageData(0, 0, c.width, c.height);
   }
 
   function addPattern(m, id) {
@@ -838,7 +844,7 @@ window.opennetMap = (() => {
     };
   }
 
-  const buildingLayers = ["buildings", "buildings-long", "building-roofs", "buildings-plain"];
+  const buildingLayers = ["buildings", "buildings-long", "building-roofs", "buildings-plain", "roof-extras", "roofs", "roof-ribs", "highlight"];
   // Keep MapLibre footprints queryable even at zooms where three.js draws them.
   function buildingOpacity(id, opacity) {
     return buildings3d && buildingLayers.includes(id) ? ["step", ["zoom"], opacity, buildings3d.minzoom, 0] : opacity;
@@ -867,9 +873,10 @@ window.opennetMap = (() => {
       updateOpacity();
     };
     try {
-      buildings3d = window.opennetBuildings3d(geo, owner.getCenter(), theme, fallback, buildingTop);
+      buildings3d = window.opennetBuildings3d(geo, owner.getCenter(), theme, fallback, { buildingTop, plainClasses: PLAIN, patterns, patternCanvas });
       if (!buildings3d) return;
       owner.addLayer(buildings3d, "roof-extras");
+      buildings3d.highlight(selectedId);
       // MapLibre snapshots its style in its canvas loss handler. Restore the
       // extrusion paints before that snapshot so they survive context recovery.
       const canvas = owner.getCanvas();
@@ -1091,6 +1098,8 @@ window.opennetMap = (() => {
   }
 
   function highlight(id) {
+    selectedId = id;
+    buildings3d?.highlight(id);
     if (!map) return;
     const match = ["==", ["get", "id"], id || ""];
     if (map.getLayer("highlight")) map.setFilter("highlight", ["all", ["==", ["get", "kind"], "building"], match]);
@@ -1249,6 +1258,7 @@ window.opennetMap = (() => {
     cleanup = [];
     if (buildings3d && map?.getLayer(buildings3d.id)) map.removeLayer(buildings3d.id);
     buildings3d = null;
+    selectedId = null;
     if (map) map.remove();
     map = null;
     friendMarkers = [];
