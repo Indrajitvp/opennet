@@ -1332,6 +1332,8 @@ window.opennetMap = (() => {
   function endTour() {
     if (!tour) return;
     tour = null;
+    // A flight started by the last Next must not carry on to the old stop.
+    if (map) map.stop();
     send({ kind: "tour", state: "end" });
   }
 
@@ -1360,6 +1362,17 @@ window.opennetMap = (() => {
     send = () => {};
   }
 
-  return { start, highlight, flyToZone, flyToPoint, setFriends, recenter, resetView, stop, setSource, simFix, setTheme,
+  // Rust-side callers (GPS zone changes, the places list, the card's close
+  // button) must not repaint over a running tour: a non-empty highlight or a
+  // fly-to from outside ends the tour first, an empty highlight ends it too.
+  function highlightFromApp(id) {
+    if (tour) endTour();
+    highlight(id);
+  }
+  function flyToZoneFromApp(id) {
+    if (tour) endTour();
+    flyToZone(id);
+  }
+  return { start, highlight: highlightFromApp, flyToZone: flyToZoneFromApp, flyToPoint, setFriends, recenter, resetView, stop, setSource, simFix, setTheme,
            tourStops, tourStart, tourNext, tourPrev, tourStop };
 })();

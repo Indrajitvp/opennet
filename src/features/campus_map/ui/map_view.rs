@@ -465,6 +465,7 @@ pub fn CampusMap() -> Element {
         map_call(&format!("setSource(\"{src}\")"));
         map_call("tourStop()");
         map_call("highlight(\"\")");
+        selected.set(None);
         status.set(if on {
             format!("Simulated location · {PLACE_TIP}")
         } else {

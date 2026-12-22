@@ -52,7 +52,7 @@ Scope: Close up, buildings look real: cream walls with a window grid per floor (
 Done when: harness screenshots at zoom 17–19, light and dark, desktop and phone, show windows, roofs, domes and the tower; highlight follows selection; under 150k triangles and under 30 draw calls; no console errors; `just check` is green.
 
 ## Phase 2 — Info card and tour
-Status: pending
+Status: committed (7737d75, f0d7baf, 9f9dee7 + review fixes). Verified: fmt, clippy -D warnings, 726 tests green on InstaBox; JS tour harness on the real map (10 stops, Next/Prev/Stop, tap during tour, sim mode, sample map hides Tour). Not verified: the Rust card in Light/Dark and on a 360 px phone (the card may overlap the tour buttons on a short phone), and real-phone frame rate.
 Tasks: 2
 Files: assets/map/map.js, src/features/campus_map/ui/map_view.rs, ui/mod.rs, a new ui/building_card.rs, src/features/campus_map/sim.rs (reuse `haversine_m`, `representative_point`), docs/campus-map.md
 Risky: no
