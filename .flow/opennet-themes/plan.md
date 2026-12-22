@@ -47,7 +47,7 @@ Source: the user's saved shortlist (`saved-shortlist.json`), the 57-entry colour
 - Cancel, back or swipe-dismiss after browsing → nothing saved (Phase 2).
 
 ## Phase 1 — Theme engine
-Status: pending
+Status: committed (59f24ba, fix 4d949e5; review fixes: android-stage.sh palette source, garbled file no longer re-migrates, wrong-slot ids normalised in apply; 701 tests green)
 Tasks: T1, T2, T3, T4, T6
 Files: src/ui/theme/{palette,prefs,provider,css,fonts,mod,selection_tests}.rs, src/ui/stylesheet.rs, src/ui/patterns/theme_mode_picker.rs, src/background/widgets.rs, android/widgets/HomeWidgets.kt, src/farewell.rs (second ThemeProvider), text colour usages of --c-primary
 Risky: no (bulk edits to CSS colour usages only).
@@ -55,7 +55,7 @@ Scope: Nothing visible changes except the default look on fresh installs. A cata
 Done when: selection_tests and appearance tests pass (defaults, Auto, migration, corrupt file, atomic save); every named theme passes 4.5:1 for text roles, emphasis and status colours on bg, surface and surface_alt and on_primary on primary; `cargo fmt --check`, clippy and `cargo test` are green.
 
 ## Phase 2 — Appearance gallery
-Status: pending
+Status: committed (1f98393, fix 48fa006; fixed-mode sheets show one scheme, stale error clears on browse, dead base_id removed; 717 tests green; generated CSS cascade and 26 preview scopes rendered in headless Chromium, no failed requests; not checked on device or WebView2)
 Tasks: T3, T5, T6
 Files: src/features/settings/ui/appearance.rs, src/ui/patterns/, src/ui/primitives/ (reuse Sheet), src/ui/stylesheet.rs
 Risky: no.
