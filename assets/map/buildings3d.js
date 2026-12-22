@@ -1,5 +1,5 @@
 // Offline MapLibre custom layer. MapLibre owns the context, canvas and render loop.
-window.opennetBuildings3d = function (geo, center, theme, onFailure) {
+window.opennetBuildings3d = function (geo, center, theme, onFailure, buildingTop) {
   const T = window.THREE;
   const buildings = geo.features.filter(f => f.properties.kind === "building");
   if (!buildings.length) return null;
@@ -31,7 +31,7 @@ window.opennetBuildings3d = function (geo, center, theme, onFailure) {
     try {
       for (const { properties, geometry: footprint } of buildings) {
         const polygons = footprint.type === "MultiPolygon" ? footprint.coordinates : [footprint.coordinates];
-        const depth = Number(properties.height ?? ((properties.levels ?? 1) * 3.5));
+        const depth = buildingTop(properties);
         for (const [outer, ...holes] of polygons) {
           const shape = ringPath(new T.Shape(), outer);
           shape.holes = holes.map(ring => ringPath(new T.Path(), ring));
@@ -54,6 +54,7 @@ window.opennetBuildings3d = function (geo, center, theme, onFailure) {
   return {
     id: "opennet-buildings-3d",
     type: "custom",
+    minzoom: 16,
     renderingMode: "3d",
     onAdd(owner, gl) {
       map = owner;
@@ -68,12 +69,13 @@ window.opennetBuildings3d = function (geo, center, theme, onFailure) {
         scene.add(sun);
         renderer = new T.WebGLRenderer({ canvas: map.getCanvas(), context: gl });
         renderer.autoClear = false;
+        renderer.debug.onShaderError = fail;
       } catch {
         fail();
       }
     },
     render(gl, args) {
-      if (failed || map.getZoom() < 16 || gl.isContextLost()) return;
+      if (failed || map.getZoom() < this.minzoom || gl.isContextLost()) return;
       try {
         camera.projectionMatrix.fromArray(args.defaultProjectionData.mainMatrix).multiply(model);
         renderer.resetState();

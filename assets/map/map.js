@@ -456,6 +456,10 @@ window.opennetMap = (() => {
       p.long_wall = longest > LONG_WALL_M;
     }
   }
+  function buildingTop(properties) {
+    const wallHeight = Number(properties.height ?? ((properties.levels ?? 1) * 3.5));
+    return wallHeight + (PLAIN.includes(properties.class) ? 0 : ROOF_M);
+  }
   const WALLED = ["!", ["in", ["get", "class"], ["literal", PLAIN]]];
 
   // Roof extras from the survey properties, as small extrusions on top of the
@@ -483,7 +487,7 @@ window.opennetMap = (() => {
       const c = [pts.reduce((s, q) => s + q[0], 0) / pts.length, pts.reduce((s, q) => s + q[1], 0) / pts.length];
       const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]);
       const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys);
-      const roofTop = (p.height != null ? p.height : (p.levels || 1) * 3.5) + ROOF_M;
+      const roofTop = buildingTop(p);
       if (p.roof_detail === "skylight") add(scaled(ring, c, 0.42), roofTop, roofTop + 0.6, "sky-2");
       if (p.roof_detail === "lightwell") {
         for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
@@ -837,7 +841,7 @@ window.opennetMap = (() => {
   const buildingLayers = ["buildings", "buildings-long", "building-roofs", "buildings-plain"];
   // Keep MapLibre footprints queryable even at zooms where three.js draws them.
   function buildingOpacity(id, opacity) {
-    return buildings3d && buildingLayers.includes(id) ? ["step", ["zoom"], opacity, 16, 0] : opacity;
+    return buildings3d && buildingLayers.includes(id) ? ["step", ["zoom"], opacity, buildings3d.minzoom, 0] : opacity;
   }
 
   async function installBuildings(owner, geo) {
@@ -847,6 +851,7 @@ window.opennetMap = (() => {
       if (map !== owner || Date.now() > deadline) return;
       await new Promise(resolve => setTimeout(resolve, 30));
     }
+    if (map !== owner) return;
     const updateOpacity = () => {
       const styles = paints(theme);
       for (const id of buildingLayers) {
@@ -862,7 +867,7 @@ window.opennetMap = (() => {
       updateOpacity();
     };
     try {
-      buildings3d = window.opennetBuildings3d(geo, owner.getCenter(), theme, fallback);
+      buildings3d = window.opennetBuildings3d(geo, owner.getCenter(), theme, fallback, buildingTop);
       if (!buildings3d) return;
       owner.addLayer(buildings3d, "roof-extras");
       // MapLibre snapshots its style in its canvas loss handler. Restore the
