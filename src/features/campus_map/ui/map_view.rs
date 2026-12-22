@@ -10,6 +10,7 @@ use base64::Engine as _;
 use dioxus::prelude::*;
 use serde::Deserialize;
 
+use super::building_card::{self, PlaceInfo};
 use super::places::{fmt_km, Whereabouts};
 use super::sim_sheet::{SimSheet, PLACE_TIP};
 use crate::features::account::use_account;
@@ -20,12 +21,18 @@ use crate::features::campus_map::tracker::{Fix, TrackerConfig, Update, ZoneTrack
 use crate::features::campus_map::zones::{Match, ZoneIndex};
 use crate::ui::layout::{Route, Screen, TopBar};
 use crate::ui::primitives::{
-    Badge, Button, ButtonVariant, Card, IconName, ListRow, Section, Stack, Text, TextVariant,
+    Badge, Button, ButtonSize, ButtonVariant, Card, IconName, ListRow, Section, Stack, Text,
+    TextVariant,
 };
 use crate::ui::theme::{Space, Tone};
 
 const MAPLIBRE_JS: &str = include_str!("../../../../assets/map/vendor/maplibre-gl.js");
 const MAPLIBRE_CSS: &str = include_str!("../../../../assets/map/vendor/maplibre-gl.css");
+const THREE_JS: &str = concat!(
+    include_str!("../../../../assets/map/vendor/three.iife.js"),
+    "\nwindow.THREE = THREE;"
+);
+const BUILDINGS_JS: &str = include_str!("../../../../assets/map/buildings3d.js");
 const MAP_JS: &str = include_str!("../../../../assets/map/map.js");
 pub(super) const CAMPUS_GEOJSON: &str = include_str!(concat!(env!("OUT_DIR"), "/campus.geojson"));
 /// Latin glyphs for map labels (`MapLibre` needs SDF glyph PBFs; there is no font server offline).
@@ -44,10 +51,13 @@ const CSS: &str = "\
 .cm-fab{width:48px;height:48px;border-radius:var(--radius-full);background:var(--c-surface);color:var(--c-text);display:flex;align-items:center;justify-content:center;box-shadow:var(--shadow-low)}\
 .cm-fab--on{background:var(--c-primary);color:var(--c-on-primary)}\
 .cm-fab svg,.cm-pill__close svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}\
-.cm-pill{position:absolute;left:var(--space-md);right:var(--space-md);top:var(--space-md);z-index:2;display:flex;align-items:center;gap:var(--space-sm);min-height:52px;padding:var(--space-xs) var(--space-xs) var(--space-xs) var(--space-lg);border-radius:var(--radius-full);background:var(--c-surface);box-shadow:var(--shadow-low)}\
+.cm-pill{position:absolute;left:var(--space-md);right:var(--space-md);top:var(--space-md);z-index:2;display:flex;flex-wrap:wrap;align-items:flex-start;gap:var(--space-xs) var(--space-sm);min-height:52px;padding:var(--space-sm) var(--space-xs) var(--space-sm) var(--space-lg);border-radius:var(--radius-lg);background:var(--c-surface);box-shadow:var(--shadow-low)}\
 .cm-pill__text{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.25}\
 .cm-pill__name{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\
 .cm-pill__sub{font-size:var(--fs-sm);color:var(--c-text-secondary)}\
+.cm-pill__about{margin-top:var(--space-xs);font-size:var(--fs-sm);color:var(--c-text);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}\
+.cm-tour{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-xs);padding-right:var(--space-md)}\
+.cm-tour__count{flex:1;min-width:48px;font-size:var(--fs-sm);font-weight:700;color:var(--c-text-secondary)}\
 .cm-pill__close{width:44px;height:44px;flex:none;border-radius:var(--radius-full);display:flex;align-items:center;justify-content:center;color:var(--c-text-secondary)}\
 .cm-sim-badge{position:absolute;left:var(--space-md);bottom:var(--space-md);z-index:2}\
 .cm-status{padding:0 var(--space-xs)}\
@@ -80,10 +90,34 @@ enum JsMsg {
     Select {
         id: Option<String>,
         name: Option<String>,
+        /// Map-data class (`academic`, `food`, ...), floors and height.
+        class: Option<String>,
+        levels: Option<f64>,
+        height: Option<f64>,
+        about: Option<String>,
+    },
+    /// The guided tour: how many stops there are, which one is showing, or its end.
+    Tour {
+        state: TourState,
+        #[serde(default)]
+        index: usize,
+        #[serde(default)]
+        total: usize,
     },
     Error {
         message: String,
     },
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum TourState {
+    /// The map has landmarks to visit (`total` of them).
+    Available,
+    /// Showing stop `index` (0-based) of `total`.
+    Step,
+    /// The tour is over.
+    End,
 }
 
 /// Hand a simulated fix to the `WebView`: it draws the dot, moves the camera
@@ -139,8 +173,11 @@ pub fn CampusMap() -> Element {
     let mut grid = use_signal(GridTracker::default);
     // Last usable fix, so turning on "share simulated" can share it at once.
     let mut last_fix = use_signal(|| None::<(f64, f64, f64)>);
-    // Tapped place on the map: (zone id, name).
-    let mut selected = use_signal(|| None::<(String, String)>);
+    // Tapped place on the map (or the tour's current stop), for the info card.
+    let mut selected = use_signal(|| None::<PlaceInfo>);
+    // Guided tour: how many landmark stops the map has, and the one showing.
+    let mut tour_total = use_signal(|| 0usize);
+    let mut tour_pos = use_signal(|| None::<usize>);
 
     // Friends.
     let mut friends = use_signal(Vec::<FriendPresence>::new);
@@ -176,10 +213,13 @@ pub fn CampusMap() -> Element {
             // (awaiting it is racy: a fast script reports `EvalError::Finished`).
             if !MAPLIBRE_LOADED.swap(true, Ordering::SeqCst) {
                 document::eval(MAPLIBRE_JS);
+                document::eval(THREE_JS);
+                document::eval(BUILDINGS_JS);
             }
             let opts = serde_json::json!({
                 "glyphs": base64::engine::general_purpose::STANDARD.encode(LABEL_GLYPHS),
                 "simulateTaps": SIMULATE_TAPS,
+                "buildings3d": true,
             });
             // Dev builds may draw a live map from a URL (Developer tools).
             let live = crate::features::campus_map::live::url();
@@ -209,7 +249,41 @@ pub fn CampusMap() -> Element {
                         }
                     }
                     JsMsg::Error { message } => status.set(message),
-                    JsMsg::Select { id, name } => selected.set(id.zip(name)),
+                    JsMsg::Select {
+                        id,
+                        name,
+                        class,
+                        levels,
+                        height,
+                        about,
+                    } => {
+                        let place = id.zip(name).map(|(id, name)| {
+                            let zone = idx.get(&id);
+                            PlaceInfo {
+                                zone_kind: zone.map_or_else(String::new, |z| z.kind.clone()),
+                                area_m2: zone.map(|z| z.area_m2),
+                                at: zone.map(|z| sim::representative_point(&idx, z)),
+                                name,
+                                class,
+                                levels,
+                                height,
+                                about,
+                            }
+                        });
+                        selected.set(place);
+                    }
+                    JsMsg::Tour {
+                        state,
+                        index,
+                        total,
+                    } => match state {
+                        TourState::Available => tour_total.set(total),
+                        TourState::Step => {
+                            tour_total.set(total);
+                            tour_pos.set(Some(index));
+                        }
+                        TourState::End => tour_pos.set(None),
+                    },
                     JsMsg::Fix {
                         lat,
                         lon,
@@ -385,10 +459,13 @@ pub fn CampusMap() -> Element {
         tracker.set(ZoneTracker::new(TrackerConfig::default()));
         grid.set(GridTracker::default());
         whereabouts.set(Whereabouts::Locating);
+        // A fix from the other source must not feed the card's distance.
+        last_fix.set(None);
         let src = if on { "sim" } else { "gps" };
-        map_call(&format!(
-            "setSource(\"{src}\"); window.opennetMap.highlight(\"\")"
-        ));
+        map_call(&format!("setSource(\"{src}\")"));
+        map_call("tourStop()");
+        map_call("highlight(\"\")");
+        selected.set(None);
         status.set(if on {
             format!("Simulated location · {PLACE_TIP}")
         } else {
@@ -493,6 +570,18 @@ pub fn CampusMap() -> Element {
         .and_then(|u| u.name.chars().next())
         .map_or_else(|| "Y".to_string(), |c| c.to_uppercase().to_string());
     let selected_zone = selected();
+    // The card: wording from the pure helpers, distance from the last fix.
+    let card = selected_zone.as_ref().map(|p| {
+        let fix = last_fix().map(|(lat, lon, _)| (lat, lon));
+        let on_campus =
+            fix.is_some_and(|(lat, lon)| crate::background::campus::on_campus(lat, lon));
+        building_card::card_lines(p, building_card::distance_to_place(fix, p.at, on_campus))
+    });
+    let in_selected = selected_zone
+        .as_ref()
+        .is_some_and(|p| matches!(&here, Whereabouts::In(n) if *n == p.name));
+    // (stop index, stop count) while the guided tour runs.
+    let tour_step = tour_pos().map(|i| (i, tour_total()));
     let now = now_secs();
     let progress = match replay.read().as_ref() {
         Some(r) if r.is_finished() => format!("Finished · {}", fmt_clock(r.total_s())),
@@ -576,26 +665,56 @@ pub fn CampusMap() -> Element {
             Stack { gap: Space::Md,
                 div { class: "cm-card",
                     div { id: "campus-map" }
-                    if let Some((_, name)) = selected_zone {
+                    if let Some(lines) = card {
                         div { class: "cm-pill",
                             div { class: "cm-pill__text",
-                                span { class: "cm-pill__name", "{name}" }
+                                span { class: "cm-pill__name", "{lines.title}" }
+                                span { class: "cm-pill__sub", "{lines.facts}" }
                                 span { class: "cm-pill__sub",
-                                    if matches!(&here, Whereabouts::In(n) if *n == name) {
+                                    if in_selected {
                                         "You are here"
                                     } else {
-                                        "Tap another building to explore"
+                                        "{lines.distance}"
                                     }
+                                }
+                                if let Some(about) = &lines.about {
+                                    span { class: "cm-pill__about", "{about}" }
                                 }
                             }
                             button {
                                 class: "cm-pill__close ui-press",
-                                aria_label: "Clear selection",
+                                aria_label: if tour_step.is_some() { "Stop the tour" } else { "Clear selection" },
                                 onclick: move |_| {
                                     selected.set(None);
+                                    map_call("tourStop()");
                                     map_call("highlight(\"\")");
                                 },
                                 svg { view_box: "0 0 24 24", path { d: IconName::Close.path() } }
+                            }
+                            if let Some((i, n)) = tour_step {
+                                div { class: "cm-tour",
+                                    span { class: "cm-tour__count", "Stop {i + 1} of {n}" }
+                                    Button {
+                                        label: "Previous",
+                                        variant: ButtonVariant::Secondary,
+                                        size: ButtonSize::Sm,
+                                        disabled: i == 0,
+                                        onclick: move |_| map_call("tourPrev()"),
+                                    }
+                                    Button {
+                                        label: if i + 1 >= n { "Finish" } else { "Next" },
+                                        size: ButtonSize::Sm,
+                                        onclick: move |_| {
+                                            map_call(if i + 1 >= n { "tourStop()" } else { "tourNext()" });
+                                        },
+                                    }
+                                    Button {
+                                        label: "Stop",
+                                        variant: ButtonVariant::Ghost,
+                                        size: ButtonSize::Sm,
+                                        onclick: move |_| map_call("tourStop()"),
+                                    }
+                                }
                             }
                         }
                     }
@@ -609,6 +728,16 @@ pub fn CampusMap() -> Element {
                         }
                     }
                     div { class: "cm-fabs",
+                        if tour_total() > 0 && !sim_on() {
+                            button {
+                                class: if tour_step.is_some() { "cm-fab cm-fab--on ui-press" } else { "cm-fab ui-press" },
+                                aria_label: if tour_step.is_some() { "Stop the tour" } else { "Tour the campus" },
+                                onclick: move |_| {
+                                    map_call(if tour_pos.peek().is_some() { "tourStop()" } else { "tourStart()" });
+                                },
+                                svg { view_box: "0 0 24 24", path { d: IconName::Flag.path() } }
+                            }
+                        }
                         button {
                             class: "cm-fab ui-press",
                             aria_label: "Whole campus",

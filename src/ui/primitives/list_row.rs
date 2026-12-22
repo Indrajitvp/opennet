@@ -76,7 +76,7 @@ pub fn ListRow(
             } else if let Some(v) = &value {
                 span {
                     class: if status_tone.is_some() { "ui-row__value ui-row__value--status" } else { "ui-row__value" },
-                    style: if let Some(t) = status_tone { "color:{t.var()}" },
+                    style: if let Some(t) = status_tone { "color:{t.text_var()}" },
                     "{v}"
                 }
             }

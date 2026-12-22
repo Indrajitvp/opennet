@@ -124,7 +124,7 @@ fn moved_notice() -> Notice {
     }
 }
 
-const CSS: &str = ".farewell-steps{margin:0;padding-left:1.25em;display:flex;flex-direction:column;gap:var(--space-sm);font-size:var(--fs-md);line-height:1.45;color:var(--c-text)}.farewell-steps li::marker{font-weight:700;color:var(--c-primary)}";
+const CSS: &str = ".farewell-steps{margin:0;padding-left:1.25em;display:flex;flex-direction:column;gap:var(--space-sm);font-size:var(--fs-md);line-height:1.45;color:var(--c-text)}.farewell-steps li::marker{font-weight:700;color:var(--c-emphasis)}";
 
 #[cfg(test)]
 mod tests {

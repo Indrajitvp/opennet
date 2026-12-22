@@ -203,8 +203,31 @@ class MainActivity : WryActivity() {
 
     override fun onWebViewCreate(webView: WebView) {
         this.webView = webView
+        // region Home widgets
+        acceptWidgetTap(intent)
+        // endregion Home widgets
         webView.addJavascriptInterface(Bridge(), "OpennetAndroid")
     }
+
+    // region Home widgets
+    // Cold starts can arrive well before the signed-in router exists. Store
+    // only the destination, and consume it exactly once on the bridge thread.
+    private val widgetTap = java.util.concurrent.atomic.AtomicReference<String?>()
+    private val WIDGET_TAPS = Regex("attendance|timetable|home|mess:picker|mess:\\d{4}-\\d{2}-\\d{2}")
+
+    private fun acceptWidgetTap(source: Intent) {
+        if (source.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        val target = source.getStringExtra("opennet_widget") ?: return
+        source.removeExtra("opennet_widget")
+        if (WIDGET_TAPS.matches(target)) widgetTap.set(target)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        acceptWidgetTap(intent)
+        webView?.evaluateJavascript("window.__opennetWidget && window.__opennetWidget()", null)
+    }
+    // endregion Home widgets
 
     override fun onDestroy() {
         scope.cancel()
@@ -241,6 +264,14 @@ class MainActivity : WryActivity() {
     private val pdfLock = Any()
 
     inner class Bridge {
+        // region Home widgets
+        @JavascriptInterface
+        fun takeWidgetTap(): String? = widgetTap.getAndSet(null)
+
+        @JavascriptInterface
+        fun refreshWidgets(clear: Boolean) = invalidateWidgets(applicationContext, clear)
+        // endregion Home widgets
+
         /** Number of pages, or -1 if the file cannot be read. */
         @JavascriptInterface
         fun pdfPageCount(path: String): Int = withPdf(path) { it.pageCount } ?: -1
@@ -431,7 +462,23 @@ object NativeBg {
     /** Runs one job; returns the notifications to post as a JSON array. */
     @JvmStatic
     external fun run(context: Context, kind: String, arg: String): String
+
+    // region Home widgets
+    @JvmStatic
+    external fun widgets(context: Context, dark: Boolean): String
+    // endregion Home widgets
 }
+
+// region Home widgets
+// No student data crosses the broadcast boundary. The provider reads the
+// current account directly in :bg, even when a previous account finished a job.
+private fun invalidateWidgets(context: Context, clear: Boolean = false) {
+    context.sendBroadcast(
+        Intent("dev.dioxus.main.REFRESH_WIDGETS").setPackage(context.packageName)
+            .putExtra("clear", clear),
+    )
+}
+// endregion Home widgets
 
 /** Alarms and the campus geofence from the schedule the app last sent. */
 object BgSchedule {
@@ -665,6 +712,9 @@ class BgJobService : JobService() {
                     )
                 }
             }
+            // region Home widgets
+            if (kind == "daily" || kind == "test_daily") invalidateWidgets(applicationContext)
+            // endregion Home widgets
             if (testChannel != null) BgTests.done(applicationContext)
             jobFinished(params, false)
         }

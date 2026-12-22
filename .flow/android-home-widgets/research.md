@@ -1,0 +1,8 @@
+# OpenNet widget integration points
+
+- Android packaging uses Dioxus.toml and android/MainActivity.kt. tools/android-release.sh installs components after generation and justfile runs a separate debug build. The release workflow also builds a farewell package. Keep the generated registration independent of BgJobService and isolate staged files across variants.
+- src/ui/layout/root.rs keys the router by account. AppShell checks session_redirect. Consume explicit navigation requests only in the signed-in shell. Handle both initial and subsequent intents. The mess sheet mounts in Home's MessRoot.
+- src/background/android.rs runs in a separate process and returns notification arrays. Preserve that interface. Widget data should contain only local display values. Guard changes across processes and never let stale work republish after sign-out. Use src/ui/theme/palette.rs for the active family in both modes.
+- src/features/attendance/ui/screen.rs reconciles the saved overrides, applies them to the hours grid, adjusts courses and calculates totals. Home uses unadjusted hours. Read attendance/service.rs portal_status for last successful sync.
+- src/features/timetable/service.rs supplies the bell schedule, calendar and edits. logic/build.rs trims the schedule outside class hours. Use the complete bell when inserting lunch. logic/now.rs merges labs so the single-class display should select separate periods directly.
+- src/features/mess/logic/week.rs supplies pinned parity. Use the selected menu and service.rs now_ist with fixed meal boundaries. The Home card uses different meal timing, so open the sheet at the widget date.

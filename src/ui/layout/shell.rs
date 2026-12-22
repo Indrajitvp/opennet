@@ -91,6 +91,42 @@ fn use_back_handler() {
     });
 }
 
+/// Only mounted after the session redirect. Wake the listener on cold and
+/// warm starts. A stale JS callback after unmount cannot consume a tap.
+#[component]
+fn WidgetLanding() -> Element {
+    let nav = navigator();
+    use_future(move || async move {
+        let mut taps = document::eval(
+            "window.__opennetWidget = () => dioxus.send(true);
+             window.__opennetWidget();
+             await new Promise(() => {});",
+        );
+        while taps.recv::<bool>().await.is_ok() {
+            let mut tap =
+                document::eval("dioxus.send(window.OpennetAndroid?.takeWidgetTap?.() || '');");
+            match tap.recv::<String>().await.as_deref() {
+                Ok("attendance") => {
+                    nav.replace(Route::Attendance {});
+                }
+                Ok("timetable") => {
+                    nav.replace(Route::Timetable {});
+                }
+                Ok(other) => {
+                    if let Some(landing) = crate::features::mess::widget::parse(other) {
+                        if let Some(request) = landing.request {
+                            crate::features::mess::widget::submit(request);
+                        }
+                        nav.replace(Route::Home {});
+                    }
+                }
+                _ => {}
+            }
+        }
+    });
+    rsx! {}
+}
+
 /// Persistent chrome around `Outlet::<Route>`:
 /// - `OfflineBanner` at the top (only when offline).
 /// - the routed screen.
@@ -202,6 +238,9 @@ pub fn AppShell() -> Element {
 
     rsx! {
         div { class,
+            if cfg!(all(target_os = "android", not(feature = "farewell"))) && auth.logged_in() {
+                WidgetLanding {}
+            }
             OfflineBanner {}
             main { class: "ui-shell__main",
                 Outlet::<Route> {}

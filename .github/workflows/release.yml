@@ -399,8 +399,10 @@ jobs:
         run: |
           set -euo pipefail
           bash /tmp/set-package.sh "${{ steps.pkg.outputs.old }}"
+          # Remove staged Kotlin importing the main package before dx invokes Gradle.
+          bash tools/android-stage.sh target/dx/opennet/release/android/app farewell
           dx build --android --release --target aarch64-linux-android --features farewell
-          tools/android-release.sh dist/opennet-farewell.apk
+          tools/android-release.sh dist/opennet-farewell.apk farewell
           tools/android-sign.sh dist/opennet-farewell.apk
           grep -q "package: name='${{ steps.pkg.outputs.old }}'" /tmp/badging.txt
           mv dist/opennet-farewell.apk dist/opennet-android-arm64.apk

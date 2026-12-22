@@ -159,7 +159,7 @@ pub const CSS: &str = "\
 .ex-hero{display:flex;align-items:center;gap:var(--space-lg);padding:var(--space-lg) var(--space-xl);border-radius:var(--radius-lg);background:var(--c-primary-tint);color:var(--c-text)}\
 .ex-hero--today{background:var(--c-primary);color:var(--c-on-primary)}\
 .ex-hero__count{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:76px;flex:none}\
-.ex-hero__figure{font-size:44px;font-weight:800;line-height:1;color:var(--c-primary);font-variant-numeric:tabular-nums}\
+.ex-hero__figure{font-size:44px;font-weight:800;line-height:1;color:var(--c-emphasis);font-variant-numeric:tabular-nums}\
 .ex-hero--today .ex-hero__figure{font-size:26px;color:inherit}\
 .ex-hero__unit{font-size:var(--fs-sm);font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--c-text-secondary);margin-top:2px}\
 .ex-hero__body{display:flex;flex-direction:column;gap:var(--space-sm);min-width:0;flex:1;border-left:1px solid var(--c-border);padding-left:var(--space-lg)}\
@@ -172,7 +172,7 @@ pub const CSS: &str = "\
 .ex-day{display:flex;gap:var(--space-md);align-items:flex-start}\
 .ex-day--past{opacity:.6}\
 .ex-day__date{flex:none;width:56px;display:flex;flex-direction:column;align-items:center;padding:var(--space-sm) 0;border-radius:var(--radius-md);background:var(--c-surface);color:var(--c-text);position:sticky;top:var(--space-sm)}\
-.ex-day--next .ex-day__date{background:var(--c-primary-tint);color:var(--c-primary)}\
+.ex-day--next .ex-day__date{background:var(--c-primary-tint);color:var(--c-emphasis)}\
 .ex-day--today .ex-day__date{background:var(--c-primary);color:var(--c-on-primary)}\
 .ex-day__wd,.ex-day__mon{font-size:var(--fs-xs);font-weight:700;text-transform:uppercase;letter-spacing:.06em;opacity:.8}\
 .ex-day__num{font-size:26px;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums}\

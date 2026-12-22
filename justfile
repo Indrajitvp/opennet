@@ -19,6 +19,7 @@ desktop:
 # Build a debug Android APK for ARM64 phones (needs the Dioxus CLI and the NDK).
 apk:
     dx build --android --target aarch64-linux-android
+    bash tools/android-stage.sh --debug
 
 # GitHub repo `origin` points at (owner/name).
 origin := `git remote get-url origin | sed -E 's#^(https://github.com/|git@github.com:)##; s#\.git$##'`

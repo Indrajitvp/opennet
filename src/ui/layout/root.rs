@@ -37,6 +37,33 @@ pub fn AppRoot() -> Element {
         online: Signal::new(true),
     });
     let auth = use_auth_provider();
+    if cfg!(all(target_os = "android", not(feature = "farewell"))) {
+        // Follow the open handle across switches and the signed-in flag
+        // across login/logout, including a return to the same legacy slot.
+        use_resource(move || async move {
+            use sastrakit::{Event, Resource};
+            use tokio::sync::broadcast::error::RecvError;
+            let kit = auth.kit();
+            let signed_in = auth.logged_in();
+            crate::background::refresh_widgets(true);
+            let Some(kit) = kit.filter(|_| signed_in) else {
+                return;
+            };
+            let mut updates = kit.subscribe();
+            loop {
+                match updates.recv().await {
+                    Ok(Event::ResourceUpdated {
+                        resource:
+                            Resource::AttendanceSummary | Resource::AttendanceLogs | Resource::Timetable,
+                        ..
+                    })
+                    | Err(RecvError::Lagged(_)) => crate::background::refresh_widgets(false),
+                    Err(RecvError::Closed) => break,
+                    Ok(_) => {}
+                }
+            }
+        });
+    }
     use_account_provider();
     use_details_provider();
     crate::features::app_update::use_update_provider();

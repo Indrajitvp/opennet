@@ -221,6 +221,7 @@ impl CalendarState {
                 report_network(true);
                 if let Some(cal) = fresh {
                     calendar.set(Some(cal));
+                    crate::background::refresh_widgets(false);
                 }
                 load.set(LoadState::Ready {
                     refreshing: false,

@@ -21,7 +21,7 @@ use super::primitives::{
     icon, list_row, progress_bar, progress_ring, section, section_header, segmented_bar, sheet,
     skeleton, spinner, stack, stat_tile, stepper, switch, tabs, text, text_field, toast,
 };
-use super::theme::css::theme_css;
+use super::theme::{css::theme_css, fonts};
 
 /// Base reset + native-app feel shared by every page: no tap highlight, no
 /// text selection on chrome, no overscroll bounce, inputs >= 16px to stop
@@ -105,21 +105,9 @@ const PARTS: &[&str] = &[
     super::motion::CSS,
 ];
 
-/// Urbanist variable font (OFL, `assets/fonts/OFL.txt`), bundled so the app
-/// stays offline; embedded as a data URI because assets are compiled in.
-const URBANIST_TTF: &[u8] = include_bytes!("../../assets/fonts/Urbanist.ttf");
-
-fn font_face_css() -> String {
-    use base64::Engine as _;
-    let b64 = base64::engine::general_purpose::STANDARD.encode(URBANIST_TTF);
-    format!(
-        "@font-face{{font-family:'Urbanist';font-style:normal;font-weight:100 900;font-display:swap;src:url(data:font/ttf;base64,{b64}) format('truetype')}}"
-    )
-}
-
 static STYLESHEET: LazyLock<String> = LazyLock::new(|| {
-    let mut css = font_face_css();
-    css.push_str(&theme_css());
+    let mut css = theme_css();
+    fonts::append_css(&mut css);
     for part in PARTS {
         css.push_str(part);
     }

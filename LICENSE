@@ -11,7 +11,10 @@ be dual licensed as above, without any additional terms or conditions.
 
 Third-party files keep their own licenses:
 - assets/fonts/Urbanist.ttf: SIL Open Font License (assets/fonts/OFL.txt)
+- assets/fonts/<face>/: Inter, IBM Plex Mono, Barlow Condensed, DM Sans, Manrope, Geist,
+  Space Grotesk and Instrument Serif, SIL Open Font License (OFL.txt in each folder)
 - assets/map/vendor/: MapLibre GL JS, BSD-3-Clause (assets/map/vendor/LICENSE.txt);
+  three.js, MIT (assets/map/vendor/THREE-LICENSE.txt);
   Noto Sans glyphs, SIL Open Font License (assets/map/vendor/fonts/OFL.txt)
 - Map data derived from OpenStreetMap (ODbL, © OpenStreetMap contributors)
   and Overture Maps.

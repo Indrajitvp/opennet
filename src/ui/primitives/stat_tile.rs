@@ -30,7 +30,7 @@ pub fn StatTile(
     let colour = if tone == Tone::Neutral {
         "var(--c-text)"
     } else {
-        tone.var()
+        tone.text_var()
     };
     rsx! {
         div {

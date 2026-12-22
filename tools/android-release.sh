@@ -32,8 +32,8 @@ res="$root/app/src/main/res"
 gradle_file="$root/app/build.gradle.kts"
 [[ -d "$res" && -f "$gradle_file" ]] || die "unexpected Gradle project layout in $root"
 
-# 1. Launcher icons.
-cp -R android/res/. "$res/"
+# 1 and 3. Icons, background components and home-screen widgets.
+bash tools/android-stage.sh "$root" "${2:-}"
 
 # 2. versionCode.
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -43,30 +43,6 @@ IFS=. read -r major minor patch <<<"$version"
 code=$((major * 10000 + minor * 100 + patch))
 sed -i -E "s/^([[:space:]]*versionCode = )[0-9]+$/\1$code/" "$gradle_file"
 grep -qE "^[[:space:]]*versionCode = $code$" "$gradle_file" || die "could not set versionCode in $gradle_file"
-
-# 3. Background components, inside <application>.
-manifest="$root/app/src/main/AndroidManifest.xml"
-[[ -f "$manifest" ]] || die "no $manifest"
-if ! grep -q 'dev.dioxus.main.BgJobService' "$manifest"; then
-    components='        <receiver android:name="dev.dioxus.main.BgReceiver" android:exported="false">\
-            <intent-filter>\
-                <action android:name="android.intent.action.BOOT_COMPLETED" />\
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />\
-            </intent-filter>\
-        </receiver>\
-        <receiver android:name="dev.dioxus.main.CampusReceiver" android:exported="false" />\
-        <service android:name="dev.dioxus.main.BgJobService" android:exported="false"\
-            android:permission="android.permission.BIND_JOB_SERVICE" android:process=":bg" />'
-    sed -i "s|^\([[:space:]]*\)</application>|$components\n\1</application>|" "$manifest"
-fi
-grep -q 'dev.dioxus.main.BgJobService' "$manifest" || die "could not add the background components to $manifest"
-# Permissions the background code needs (Dioxus.toml [android.raw]); a
-# missing one fails at run time only, on the phone. ACCESS_NETWORK_STATE:
-# JobScheduler throws for network-constrained jobs without it (Android 14+).
-for perm in ACCESS_NETWORK_STATE POST_NOTIFICATIONS RECEIVE_BOOT_COMPLETED \
-            ACCESS_COARSE_LOCATION ACCESS_BACKGROUND_LOCATION; do
-    grep -q "android.permission.$perm\"" "$manifest" || die "$manifest lacks android.permission.$perm"
-done
 
 # 4. Release build.
 (cd "$root" && chmod +x gradlew && ./gradlew --no-daemon --quiet assembleRelease)

@@ -1,5 +1,6 @@
 //! Campus map screen.
 
+mod building_card;
 mod friends_screen;
 mod map_view;
 mod places;
